@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_COMPACTION_THRESHOLD_TOKENS } from "./agent/compaction";
+import { DEFAULT_MEMORY_CHAR_LIMIT } from "./memory";
 import type { ThinkingMode } from "./agent/thinking";
 
 export type EffortConfig = "auto" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -57,6 +58,18 @@ export type HanCodeConfig = {
   web: WebConfig;
   /** Context size (tokens) that triggers automatic compaction; 0 disables it. */
   compactionThresholdTokens: number;
+  /** Persistent memory settings; see memory.ts. */
+  memory: MemoryConfig;
+};
+
+/** Persistent memory settings (MEMORY.md injection, memory tool, auto review). */
+export type MemoryConfig = {
+  /** Whether the memory block is injected and the `memory` tool is offered. */
+  enabled: boolean;
+  /** Cap on the rendered memory text; prevents unbounded growth. */
+  charLimit: number;
+  /** Whether tasks are auto-reviewed for memorable facts after completion. */
+  reviewEnabled: boolean;
 };
 
 type ConfigFile = {
@@ -69,12 +82,19 @@ type ConfigFile = {
   compactionThresholdTokens?: number;
   vision?: VisionConfigFile;
   web?: WebConfigFile;
+  memory?: MemoryConfigFile;
 };
 
 type VisionConfigFile = {
   model?: string;
   baseURL?: string;
   apiKey?: string;
+};
+
+type MemoryConfigFile = {
+  enabled?: boolean;
+  charLimit?: number;
+  reviewEnabled?: boolean;
 };
 
 type WebConfigFile = {
@@ -116,6 +136,7 @@ export function loadConfig(workspacePath: string): HanCodeConfig {
     vision: parseVisionConfig(configFile.vision, configFile.baseURL || "https://api.anthropic.com", configFile.apiKey ?? ""),
     compactionThresholdTokens: configFile.compactionThresholdTokens ?? DEFAULT_COMPACTION_THRESHOLD_TOKENS,
     web: parseWebConfig(configFile.web),
+    memory: parseMemoryConfig(configFile.memory),
   };
 }
 
@@ -198,6 +219,9 @@ function validateConfigFile(parsed: ConfigFile): void {
   validatePositiveInteger(parsed.web?.fetch?.cacheTtlMs, "web.fetch.cacheTtlMs");
   if (parsed.web?.search?.adapter !== undefined) parseWebSearchAdapter(parsed.web.search.adapter);
   if (parsed.web?.fetch?.adapter !== undefined) parseWebFetchAdapter(parsed.web.fetch.adapter);
+  validateBoolean(parsed.memory?.enabled, "memory.enabled");
+  validateBoolean(parsed.memory?.reviewEnabled, "memory.reviewEnabled");
+  validatePositiveInteger(parsed.memory?.charLimit, "memory.charLimit");
 }
 
 function parseEffort(value: string | undefined): EffortConfig {
@@ -210,6 +234,14 @@ function parseThinkingMode(value: string | undefined): ThinkingMode {
   if (value === undefined || value === "") return "auto";
   if (value === "auto" || value === "adaptive" || value === "budget") return value;
   throw new Error("hancode.config.json: thinkingMode must be one of auto, adaptive, budget.");
+}
+
+function parseMemoryConfig(value: MemoryConfigFile | undefined): MemoryConfig {
+  return {
+    enabled: value?.enabled ?? true,
+    charLimit: value?.charLimit ?? DEFAULT_MEMORY_CHAR_LIMIT,
+    reviewEnabled: value?.reviewEnabled ?? true,
+  };
 }
 
 /** Resolves the vision section with baseURL/apiKey falling back to the main values. */
@@ -285,5 +317,12 @@ function validatePositiveInteger(value: unknown, name: string): void {
   if (value === undefined) return;
   if (!Number.isInteger(value) || (value as number) <= 0) {
     throw new Error(`hancode.config.json: ${name} must be a positive integer.`);
+  }
+}
+
+function validateBoolean(value: unknown, name: string): void {
+  if (value === undefined) return;
+  if (typeof value !== "boolean") {
+    throw new Error(`hancode.config.json: ${name} must be a boolean.`);
   }
 }

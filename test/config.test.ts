@@ -53,6 +53,26 @@ describe("loadConfig", () => {
     expect(() => loadConfig(dir)).toThrow("thinkingMode must be one of");
   });
 
+  test("memory section defaults to fully enabled", () => {
+    const config = loadConfig(dir);
+    expect(config.memory).toEqual({ enabled: true, charLimit: 4_000, reviewEnabled: true });
+  });
+
+  test("memory section reads explicit values", async () => {
+    await writeFile(join(dir, "hancode.config.json"), JSON.stringify({ memory: { enabled: false, charLimit: 500, reviewEnabled: false } }), "utf8");
+    const config = loadConfig(dir);
+    expect(config.memory).toEqual({ enabled: false, charLimit: 500, reviewEnabled: false });
+  });
+
+  test("rejects invalid memory values", async () => {
+    await writeFile(join(dir, "hancode.config.json"), JSON.stringify({ memory: { enabled: "yes" } }), "utf8");
+    expect(() => loadConfig(dir)).toThrow("memory.enabled must be a boolean");
+    await writeFile(join(dir, "hancode.config.json"), JSON.stringify({ memory: { charLimit: 0 } }), "utf8");
+    expect(() => loadConfig(dir)).toThrow("memory.charLimit must be a positive integer");
+    await writeFile(join(dir, "hancode.config.json"), JSON.stringify({ memory: { reviewEnabled: 1 } }), "utf8");
+    expect(() => loadConfig(dir)).toThrow("memory.reviewEnabled must be a boolean");
+  });
+
   test("vision config falls back to the main baseURL and apiKey", async () => {
     await writeFile(join(dir, "hancode.config.json"), JSON.stringify({
       baseURL: "https://ark.cn-beijing.volces.com/api/coding",

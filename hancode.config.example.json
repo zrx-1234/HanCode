@@ -11,6 +11,11 @@
     "baseURL": "",
     "apiKey": ""
   },
+  "memory": {
+    "enabled": true,
+    "charLimit": 4000,
+    "reviewEnabled": true
+  },
   "web": {
     "enabled": false,
     "allowedDomains": [],
