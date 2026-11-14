@@ -1,9 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ContentBlockParam, MessageParam, ToolResultBlockParam, ToolUseBlock } from "@anthropic-ai/sdk/resources/messages/messages";
-import type { EffortConfig, WebConfig } from "../config";
+import type { EffortConfig, MemoryConfig, WebConfig } from "../config";
 import { JsonlAuditLogger } from "../security/auditLog";
 import { confirmInTerminal } from "../security/confirmation";
 import { executeTool, getAllToolNames, getToolDefinitions } from "../tools/index";
+import { MEMORY_TOOL_NAME } from "../tools/memory";
 import { getSkillRegistry } from "../skills/registry";
 import { buildCompactionMessages, compactedContextMessage, DEFAULT_COMPACTION_THRESHOLD_TOKENS, estimateContextTokens, planCompaction } from "./compaction";
 import { addUsage, createUsageTotals, mergeUsage } from "./usage";
@@ -55,6 +56,8 @@ export type RunAgentOptions = {
    * using the static values captured at task start.
    */
   liveSettings?: () => LiveSettings;
+  /** Persistent-memory settings; controls the memory tool's availability. */
+  memory?: MemoryConfig;
   web: WebConfig;
   system: string;
   taskId?: string;
@@ -167,8 +170,12 @@ export async function runAgent(options: RunAgentOptions): Promise<void> {
   let compactedThisRun = false;
 
   // Build the context object that every tool executor receives (workspace path,
-  // confirmation callback, audit logger, abort signal, etc.).
-  const allowedTools = options.allowedTools ?? getAllToolNames(options.web);
+  // confirmation callback, audit logger, abort signal, etc.). The memory tool is
+  // only offered when the memory feature is enabled.
+  const memoryEnabled = options.memory?.enabled !== false;
+  const allToolNames = getAllToolNames(options.web).filter(name => memoryEnabled || name !== MEMORY_TOOL_NAME);
+  const allowedTools = options.allowedTools?.filter(name => memoryEnabled || name !== MEMORY_TOOL_NAME)
+    ?? allToolNames;
   const ctx: ToolContext = {
     workspaceRoot: options.workspaceRoot,
     readState: session.readState,
@@ -181,6 +188,7 @@ export async function runAgent(options: RunAgentOptions): Promise<void> {
     runSubAgent,
     skills: getSkillRegistry(),
     trustedDirs: getSkillRegistry().list().map(skill => skill.dir),
+    memory: memoryEnabled ? options.memory : undefined,
   };
 
   // Factory used by the agent tool to spawn concurrent sub-agents.
@@ -235,6 +243,7 @@ export async function runAgent(options: RunAgentOptions): Promise<void> {
         emit: subEmit,
         permissionMode: options.permissionMode,
         allowedTools: allowedTools.filter(name => name !== "agent"),
+        memory: options.memory,
         // Sub-agents inherit the parent's live settings; an explicit model
         // override for the sub-agent always wins over live changes.
         liveSettings: options.liveSettings

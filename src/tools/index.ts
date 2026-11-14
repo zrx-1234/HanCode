@@ -6,6 +6,7 @@ import { agentTool } from "./agent";
 import { bashTool } from "./bash";
 import { editFileTool } from "./editFile";
 import { listFilesTool } from "./listFiles";
+import { memoryTool } from "./memory";
 import { readFileTool } from "./readFile";
 import { runCommandTool } from "./runCommand";
 import { screenshotTool } from "./screenshot";
@@ -15,7 +16,7 @@ import { webFetchTool } from "./webFetch";
 import { webSearchTool } from "./webSearch";
 import { writeFileTool } from "./writeFile";
 
-const baseTools = [skillTool, agentTool, readFileTool, listFilesTool, searchTextTool, editFileTool, writeFileTool, runCommandTool, bashTool, screenshotTool];
+const baseTools = [skillTool, agentTool, readFileTool, listFilesTool, searchTextTool, editFileTool, writeFileTool, runCommandTool, bashTool, screenshotTool, memoryTool];
 const webTools = [webSearchTool, webFetchTool];
 
 function filterByAllowedTools(tools: typeof baseTools, allowedTools?: string[]) {

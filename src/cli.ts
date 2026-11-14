@@ -16,7 +16,7 @@ async function main(): Promise<void> {
   try {
     const workspaceInput = await rl.question("Workspace path (press Enter for current directory): ");
     const config = loadConfig(workspaceInput || ".");
-    const system = buildSystemPrompt(config.workspaceRoot);
+    const system = buildSystemPrompt(config.workspaceRoot, config.memory);
 
     console.log(`HanCode workspace: ${config.workspaceRoot}`);
     console.log(`HanCode model: ${config.model}`);
@@ -66,6 +66,7 @@ async function runOnce(
       vision: config.vision.model !== "" ? config.vision : undefined,
       compactionThresholdTokens: config.compactionThresholdTokens,
       web: config.web,
+      memory: config.memory,
       system,
       emit: eventSink,
       session,

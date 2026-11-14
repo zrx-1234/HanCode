@@ -67,7 +67,9 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         session.messages.push(...loadSessionHistory(config.workspaceRoot));
         workspace = {
           config,
-          system: buildSystemPrompt(config.workspaceRoot),
+          // System prompt is a frozen snapshot per task sequence — memory edits
+          // mid-session land on disk and enter the prompt from the next task.
+          system: buildSystemPrompt(config.workspaceRoot, config.memory),
           session,
           permissionMode: pendingPermissionMode,
         };
@@ -129,9 +131,7 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         // Reload the open workspace (if any) so new apiKey/model/baseURL/web
         // settings apply to subsequent tasks without an app restart. The
         // conversation session is kept so multi-turn context survives.
-        if (workspace) {
-          workspace.config = loadConfig(workspace.config.workspaceRoot);
-        }
+        reloadWorkspaceConfig();
         sendResponse(command.id, true, {
           path: getConfigPath(),
           workspace: workspace ? workspaceInfo(workspace) : undefined,
@@ -146,9 +146,7 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         // When the profile is active this also refreshes the main config;
         // reload the workspace so the change reaches the running task.
         saveProfile(command.name, command.config);
-        if (workspace) {
-          workspace.config = loadConfig(workspace.config.workspaceRoot);
-        }
+        reloadWorkspaceConfig();
         sendResponse(command.id, true, {
           profiles: listProfiles(),
           workspace: workspace ? workspaceInfo(workspace) : undefined,
@@ -164,9 +162,7 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         // Copies the profile into the main config file, then hot-reloads the
         // open workspace so the next turn (even of a running task) uses it.
         activateProfile(command.name);
-        if (workspace) {
-          workspace.config = loadConfig(workspace.config.workspaceRoot);
-        }
+        reloadWorkspaceConfig();
         sendResponse(command.id, true, {
           profiles: listProfiles(),
           config: readRawConfig(),
@@ -184,6 +180,13 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
   } catch (error) {
     sendResponse(command.id, false, undefined, errorToMessage(error));
   }
+}
+
+/** Reloads the effective config and rebuilds the frozen system prompt (memory included). */
+function reloadWorkspaceConfig(): void {
+  if (!workspace) return;
+  workspace.config = loadConfig(workspace.config.workspaceRoot);
+  workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory);
 }
 
 function workspaceInfo(state: WorkspaceState) {
@@ -218,6 +221,7 @@ async function runTask(taskId: string, prompt: string | ReturnType<typeof buildU
       vision: current.config.vision.model !== "" ? current.config.vision : undefined,
       compactionThresholdTokens: current.config.compactionThresholdTokens,
       web: current.config.web,
+      memory: current.config.memory,
       system: current.system,
       session: current.session,
       signal: controller.signal,
@@ -253,6 +257,58 @@ async function runTask(taskId: string, prompt: string | ReturnType<typeof buildU
     // Persist the conversation (context + display) after every task end,
     // whether it completed, stopped, or errored.
     saveSessionHistory(current.config.workspaceRoot, current.session.messages);
+    // Post-task memory review: distill durable facts from this task into the
+    // persistent memory. Best-effort and silent on failure — a review problem
+    // must never surface as a task error. Skipped when aborted (the task was
+    // stopped mid-flight; a partial transcript teaches bad lessons).
+    if (current.config.memory.enabled && current.config.memory.reviewEnabled && !controller.signal.aborted) {
+      try {
+        await reviewTaskMemory(taskId, current);
+      } catch (error) {
+        console.error(`[hancode] memory review failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      // The review may have edited memory; rebuild the frozen prompt so the
+      // next task starts with the updated snapshot.
+      if (workspace) {
+        workspace.system = buildSystemPrompt(current.config.workspaceRoot, current.config.memory);
+      }
+    }
+  }
+}
+
+/**
+ * One-shot review agent: re-reads the finished task's transcript and applies
+ * its add/remove decisions to MEMORY.md, emitting a "memory.updated" event for
+ * the UI when anything actually changed.
+ */
+async function reviewTaskMemory(taskId: string, state: WorkspaceState): Promise<void> {
+  const messages = state.session.messages;
+  if (messages.length === 0) return;
+  const { runAgent } = await import("../agent/loop");
+  const { buildReviewPrompt, buildTranscriptForReview, applyReviewResult } = await import("../memoryReview");
+  const collect: string[] = [];
+  const reviewSession = (await import("../agent/types")).createAgentSession();
+  await runAgent({
+    prompt: `${buildTranscriptForReview(messages)}\n\n${buildReviewPrompt(messages)}`,
+    workspaceRoot: state.config.workspaceRoot,
+    apiKey: state.config.apiKey,
+    model: state.config.model,
+    baseURL: state.config.baseURL,
+    maxTurns: 1,
+    effort: "low",
+    thinkingMode: state.config.thinkingMode,
+    vision: state.config.vision.model !== "" ? state.config.vision : undefined,
+    compactionThresholdTokens: state.config.compactionThresholdTokens,
+    web: state.config.web,
+    system: "You are a memory reviewer for a coding agent. You review finished task conversations and distill durable facts into persistent memory. Never call tools; reply with the JSON the instructions ask for.",
+    session: reviewSession,
+    emit: event => {
+      if (event.type === "output.delta") collect.push(event.text);
+    },
+  });
+  const outcome = await applyReviewResult(collect.join(""), state.config.memory);
+  if (!outcome.nothingToSave && (outcome.added > 0 || outcome.removed > 0)) {
+    sendEvent({ type: "memory.updated", taskId, added: outcome.added, removed: outcome.removed });
   }
 }
 

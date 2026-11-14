@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ImageBlockParam, MessageParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
-import type { WebConfig } from "../config";
+import type { MemoryConfig, WebConfig } from "../config";
 import type { SkillRegistry } from "../skills/registry";
 
 export type ReadState = {
@@ -82,6 +82,7 @@ export type AgentEvent =
   | { type: "run.max_turns"; taskId: string; maxTurns: number }
   | { type: "run.stopped"; taskId: string }
   | { type: "run.error"; taskId: string; message: string }
+  | { type: "memory.updated"; taskId: string; added: number; removed: number }
   | { type: "run.completed"; taskId: string };
 
 export type AgentEventSink = (event: AgentEvent) => void | Promise<void>;
@@ -120,6 +121,8 @@ export type ToolContext = {
   skills?: SkillRegistry;
   /** External directories (e.g. bundled skill dirs) trusted for script execution. */
   trustedDirs?: string[];
+  /** Persistent-memory settings; absent disables memory-tool charLimit tuning. */
+  memory?: MemoryConfig;
 };
 
 /**

@@ -76,3 +76,8 @@ export const agentToolInput = z.object({
 export const skillInput = z.object({
   name: z.string().trim().min(1, "Skill name cannot be empty."),
 });
+
+export const memoryInput = z.object({
+  action: z.enum(["list", "add", "remove"]),
+  content: z.string().trim().optional(),
+});

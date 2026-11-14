@@ -1,7 +1,19 @@
 import { getSkillRegistry } from "../skills/registry";
+import { loadMemory, renderMemoryBlock } from "../memory";
+import type { MemoryConfig } from "../config";
 
-export function buildSystemPrompt(workspaceRoot: string): string {
+/**
+ * Builds the system prompt for a run. `memory` gates the persistent-memory
+ * section; when enabled the current MEMORY.md entries are rendered as a frozen
+ * snapshot inside a fenced block (writes during the run land on disk but do
+ * not change this prompt — the next task picks them up).
+ */
+export function buildSystemPrompt(workspaceRoot: string, memory?: MemoryConfig): string {
   const skills = getSkillRegistry().list();
+  const memoryBlock = memory && memory.enabled ? renderMemoryBlock(loadMemory()) : "";
+  const memorySection = memoryBlock
+    ? `\n\n## Persistent memory\nUse the \`memory\` tool (list/add/remove) when the user asks to remember or forget a durable fact. ${memoryBlock}`
+    : "";
   const skillsSection = skills.length > 0
     ? `\n\n## Skills\nSome workflows are packaged as skills. When the user's request matches a skill trigger, call the \`skill\` tool with the skill name to load its full instructions before proceeding, then follow those instructions using the available tools (bash, read_file, write_file, edit_file, etc.). Skill instructions reference bundled Python scripts via an absolute path you can invoke with \`bash\`; on Windows use \`python\` instead of \`python3\` if \`python3\` is not on PATH.\nAvailable skills:\n${skills.map(s => `- ${s.name}: ${s.manifest.description} (triggers: ${s.manifest.triggers.slice(0, 4).join(", ")})`).join("\n")}`
     : "";
@@ -28,5 +40,5 @@ Rules:
 - Stop using tools once you have enough information to answer or complete the requested change; do not call speculative follow-up tools.
 - If a repeated tool call is refused, use the previous result already in context and finish or choose a genuinely different safe action.
 - When a task can be split into multiple independent sub-tasks, use the agent tool to dispatch them concurrently. Give each sub-agent a self-contained prompt and an optional id so you can map results back to sub-tasks. Do not use the agent tool for simple tasks that can be completed in the current context in one step. Sub-agents cannot spawn further sub-agents.
-- Keep final responses concise: summarize what changed, commands/tests run, and any remaining issue.${skillsSection}`;
+- Keep final responses concise: summarize what changed, commands/tests run, and any remaining issue.${memorySection}${skillsSection}`;
 }

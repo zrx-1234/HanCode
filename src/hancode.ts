@@ -17,7 +17,7 @@ async function main(): Promise<void> {
     console.log("HanCode interactive mode");
     const workspaceInput = await rl.question("Workspace path (press Enter for current directory): ");
     const config = loadConfig(workspaceInput || ".");
-    const system = buildSystemPrompt(config.workspaceRoot);
+    const system = buildSystemPrompt(config.workspaceRoot, config.memory);
     const session = createAgentSession();
     const confirm = createTerminalConfirmation(query => rl.question(query));
 
@@ -75,6 +75,7 @@ async function runOnce(
       vision: config.vision.model !== "" ? config.vision : undefined,
       compactionThresholdTokens: config.compactionThresholdTokens,
       web: config.web,
+      memory: config.memory,
       system,
       emit: eventSink,
       session,
