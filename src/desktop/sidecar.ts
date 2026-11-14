@@ -7,6 +7,8 @@ import { createAgentSession } from "../agent/types";
 import type { AgentEvent, AgentSession, ConfirmationRequest, PermissionMode } from "../agent/types";
 import { getConfigPath, loadConfig, readRawConfig, writeConfig } from "../config";
 import { activateProfile, deleteProfile, listProfiles, saveProfile } from "../profiles";
+import { saveDisabledSkills } from "../skills/state";
+import { getSkillRegistry } from "../skills/registry";
 import { buildUserContent } from "./sidecarContent";
 import type { ImageAttachment } from "./sidecarContent";
 import { clearSessionHistory, loadSessionHistory, saveSessionHistory } from "../sessionHistory";
@@ -26,6 +28,8 @@ type SidecarCommand =
   | { id: string; type: "profiles.save"; name: string; config: Record<string, unknown> }
   | { id: string; type: "profiles.delete"; name: string }
   | { id: string; type: "profiles.activate"; name: string }
+  | { id: string; type: "skills.list" }
+  | { id: string; type: "skills.setDisabled"; disabled: string[] }
   | { id: string; type: "shutdown" };
 
 type WorkspaceState = {
@@ -170,6 +174,22 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         });
         return;
       }
+      case "skills.list": {
+        sendResponse(command.id, true, { skills: skillSummaries() });
+        return;
+      }
+      case "skills.setDisabled": {
+        // Persist the toggle state and apply it to the registry; the system
+        // prompt is rebuilt so the change reaches the next task (the running
+        // task's ctx and prompt are already snapshotted).
+        await saveDisabledSkills(command.disabled);
+        getSkillRegistry().setDisabled(new Set(command.disabled));
+        if (workspace) {
+          workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory);
+        }
+        sendResponse(command.id, true, { skills: skillSummaries() });
+        return;
+      }
       case "shutdown": {
         activeTask?.controller.abort();
         resolveAllConfirmations(false);
@@ -180,6 +200,19 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
   } catch (error) {
     sendResponse(command.id, false, undefined, errorToMessage(error));
   }
+}
+
+/** Installed skills with their toggle state, for the management UI. */
+function skillSummaries(): Array<Record<string, unknown>> {
+  const disabled = getSkillRegistry().getDisabled();
+  return getSkillRegistry().listAll().map(skill => ({
+    name: skill.name,
+    description: skill.manifest.description,
+    version: skill.manifest.version,
+    triggers: skill.manifest.triggers.slice(0, 6),
+    requiresPython: skill.manifest.requiresPython ?? false,
+    enabled: !disabled.has(skill.name),
+  }));
 }
 
 /** Reloads the effective config and rebuilds the frozen system prompt (memory included). */

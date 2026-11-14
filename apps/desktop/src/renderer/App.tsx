@@ -66,6 +66,15 @@ type ConfigDraft = {
 
 type ProfileSummary = { name: string; active: boolean };
 
+type SkillSummaryType = {
+  name: string;
+  description: string;
+  version?: string;
+  triggers: string[];
+  requiresPython: boolean;
+  enabled: boolean;
+};
+
 type ConversationMessage =
   | { id: string; taskId: string; role: "user"; text: string; images?: string[] }
   | { id: string; taskId: string; role: "assistant"; text: string; thinking: string; thinkingOpen: boolean; status: "streaming" | "done" | "error" | "stopped"; taskStartMs?: number; taskEndMs?: number | null }
@@ -207,6 +216,12 @@ const dictionary = {
     profileDelete: "删除",
     sidePanelCollapse: "收起信息栏",
     sidePanelExpand: "展开信息栏",
+    skillsTitle: "技能管理",
+    skillsHint: "开关在下一个任务生效。开启的技能会在请求匹配触发词时被检索使用，不会强制执行。",
+    skillsEmpty: "未找到已安装的技能。",
+    skillsToggleOn: "已启用",
+    skillsToggleOff: "已停用",
+    skillsClose: "关闭",
     attachHint: "粘贴或拖入图片（PNG/JPEG/WebP/GIF，最多 6 张，单张 ≤ 4MB）",
     removeAttachment: "移除图片",
     attachTooMany: "最多只能附 6 张图片",
@@ -279,6 +294,12 @@ const dictionary = {
     profileDelete: "Delete",
     sidePanelCollapse: "Hide info panel",
     sidePanelExpand: "Show info panel",
+    skillsTitle: "Skills",
+    skillsHint: "Toggles apply from the next task. Enabled skills are discovered and used when a request matches their triggers — never forced.",
+    skillsEmpty: "No installed skills found.",
+    skillsToggleOn: "Enabled",
+    skillsToggleOff: "Disabled",
+    skillsClose: "Close",
     attachHint: "Paste or drop images (PNG/JPEG/WebP/GIF, up to 6, each ≤ 4MB)",
     removeAttachment: "Remove image",
     attachTooMany: "Too many images (max 6)",
@@ -313,6 +334,9 @@ export default function App() {
   const [activeProfile, setActiveProfile] = useState("default");
   const [profileSaveAsName, setProfileSaveAsName] = useState("");
   const [profileSaveAsOpen, setProfileSaveAsOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [skillsList, setSkillsList] = useState<SkillSummaryType[]>([]);
+  const [skillsError, setSkillsError] = useState("");
   const conversationEndRef = useRef<HTMLDivElement | null>(null);
   const conversationBoxRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -559,6 +583,33 @@ export default function App() {
       delete next.vision;
     }
     return next;
+  }
+
+  /** Opens the skill management dialog with the current install/toggle state. */
+  async function openSkills() {
+    setSkillsError("");
+    try {
+      const { skills } = await window.hancode.listSkills();
+      setSkillsList(skills);
+      setSkillsOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Toggles one skill and refreshes the list from the sidecar's response. */
+  async function toggleSkill(name: string, nextEnabled: boolean) {
+    setSkillsError("");
+    const disabled = skillsList
+      .map(skill => (skill.name === name ? { ...skill, enabled: nextEnabled } : skill))
+      .filter(skill => !skill.enabled)
+      .map(skill => skill.name);
+    try {
+      const { skills } = await window.hancode.setDisabledSkills(disabled);
+      setSkillsList(skills);
+    } catch (err) {
+      setSkillsError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function openSettings() {
@@ -827,11 +878,11 @@ export default function App() {
         </button>
         <button
           className="icon-button"
-          onClick={() => void openConfigFile()}
-          title={t("editConfig")}
-          aria-label={t("editConfig")}
+          onClick={() => void openSkills()}
+          title={t("skillsTitle")}
+          aria-label={t("skillsTitle")}
         >
-          <ConfigIcon />
+          <PuzzleIcon />
         </button>
       </header>
 
@@ -1091,10 +1142,54 @@ export default function App() {
               </label>
               {settingsError && <p className="settings-error">{settingsError}</p>}
               {settingsPath && <p className="settings-path">{t("configFile")}: {settingsPath}</p>}
+              <button type="button" className="settings-config-button" onClick={() => void openConfigFile()}>
+                <ConfigIcon /> {t("editConfig")}
+              </button>
             </div>
             <div className="modal-actions">
               <button onClick={() => setSettingsOpen(false)}>{t("cancel")}</button>
               <button className="primary" onClick={() => void saveSettings()}>{t("save")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {skillsOpen && (
+        <div className="modal-backdrop">
+          <div className="modal skills-modal">
+            <div className="modal-scroll">
+              <h2>{t("skillsTitle")}</h2>
+              <p className="settings-hint">{t("skillsHint")}</p>
+              {skillsError && <p className="settings-error">{skillsError}</p>}
+              {skillsList.length === 0 && <p className="placeholder">{t("skillsEmpty")}</p>}
+              <ul className="skills-list">
+                {skillsList.map(skill => (
+                  <li key={skill.name} className={`skill-row ${skill.enabled ? "" : "disabled"}`}>
+                    <label className="skill-info">
+                      <strong>
+                        {skill.name}
+                        {skill.version && <span className="skill-version"> v{skill.version}</span>}
+                        {skill.requiresPython && <span className="skill-tag">Python</span>}
+                      </strong>
+                      <span className="skill-description">{skill.description}</span>
+                      {skill.triggers.length > 0 && (
+                        <span className="skill-triggers">{skill.triggers.join(" · ")}</span>
+                      )}
+                    </label>
+                    <label className="skill-toggle">
+                      <input
+                        type="checkbox"
+                        checked={skill.enabled}
+                        onChange={event => void toggleSkill(skill.name, event.target.checked)}
+                      />
+                      <span>{skill.enabled ? t("skillsToggleOn") : t("skillsToggleOff")}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="modal-actions">
+              <button className="primary" onClick={() => setSkillsOpen(false)}>{t("skillsClose")}</button>
             </div>
           </div>
         </div>
@@ -1229,6 +1324,14 @@ function ChevronRightIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M6 3l4.5 5L6 13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function PuzzleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 3a2 2 0 0 0-2 2v1H6a2 2 0 0 0-2 2v2h1a2 2 0 1 1 0 4H4v2a2 2 0 0 0 2 2h2v-1a2 2 0 1 1 4 0v1h2a2 2 0 0 0 2-2v-2h1a2 2 0 1 0 0-4h-1V8a2 2 0 0 0-2-2h-2V5a2 2 0 0 0-2-2Z" />
     </svg>
   );
 }

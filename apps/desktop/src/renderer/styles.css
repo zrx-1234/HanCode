@@ -673,6 +673,103 @@ pre {
   color: var(--muted);
 }
 
+/* "Edit config file" button tucked at the bottom of the settings modal. */
+.settings-config-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted-strong);
+}
+
+.settings-config-button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+/* ---- skills management modal ---- */
+
+.skills-modal h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.skills-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.skill-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--panel-strong);
+}
+
+.skill-row.disabled {
+  opacity: 0.55;
+}
+
+.skill-info {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  cursor: default;
+}
+
+.skill-info strong {
+  font-size: 12.5px;
+}
+
+.skill-version {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 11.5px;
+}
+
+.skill-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted-strong);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.skill-description {
+  font-size: 12px;
+  color: var(--muted-strong);
+}
+
+.skill-triggers {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted-strong);
+  cursor: pointer;
+}
+
+.skill-toggle input {
+  accent-color: var(--accent);
+}
+
 /* ---- markdown ---- */
 
 .markdown-body {

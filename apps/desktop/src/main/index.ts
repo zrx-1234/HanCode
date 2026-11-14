@@ -125,6 +125,14 @@ function registerIpc(): void {
     return await sidecar.activateProfile(name);
   });
 
+  ipcMain.handle("skills:list", async () => {
+    return await sidecar.listSkills();
+  });
+
+  ipcMain.handle("skills:setDisabled", async (_event, disabled: string[]) => {
+    return await sidecar.setDisabledSkills(disabled);
+  });
+
   // Opens the active hancode.config.json in the system's default editor.
   ipcMain.handle("config:open-file", async () => {
     const { path } = await sidecar.getConfig();

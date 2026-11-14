@@ -3,6 +3,7 @@ import type { Dirent } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SkillManifest, SkillRecord } from "./types";
+import { loadDisabledSkills } from "./state";
 
 /**
  * Absolute path to the `skills/` directory at the project root.
@@ -44,13 +45,17 @@ function validateManifest(value: unknown): SkillManifest {
 /**
  * Scans a skills directory and indexes every `skill.json` it finds.
  * Invalid manifests are skipped (never throw) so one broken skill cannot
- * disable the whole registry.
+ * disable the whole registry. `list/get/getDir/findByTrigger` filter out
+ * disabled skills (see skills/state.ts); `listAll` bypasses the filter so
+ * management UI can show every installed skill with its toggle state.
  */
 export class SkillRegistry {
   private readonly skills = new Map<string, SkillRecord>();
+  private disabled = new Set<string>();
 
   constructor(private readonly rootDir: string = getSkillsRoot()) {
     this.load();
+    this.disabled = loadDisabledSkills();
   }
 
   private load(): void {
@@ -75,22 +80,39 @@ export class SkillRegistry {
     }
   }
 
+  /** Replaces the disabled set (used after the user toggles skills in the UI). */
+  setDisabled(names: Set<string>): void {
+    this.disabled = names;
+  }
+
+  /** Currently disabled skill names (copy). */
+  getDisabled(): Set<string> {
+    return new Set(this.disabled);
+  }
+
+  /** Enabled skills only — what the agent can discover and load. */
   list(): SkillRecord[] {
+    return [...this.skills.values()].filter(skill => !this.disabled.has(skill.name));
+  }
+
+  /** Every installed skill regardless of toggle state — for management UI. */
+  listAll(): SkillRecord[] {
     return [...this.skills.values()];
   }
 
   get(name: string): SkillRecord | undefined {
-    return this.skills.get(name);
+    const skill = this.skills.get(name);
+    return skill && !this.disabled.has(skill.name) ? skill : undefined;
   }
 
   getDir(name: string): string | undefined {
-    return this.skills.get(name)?.dir;
+    return this.get(name)?.dir;
   }
 
-  /** Returns the first skill whose trigger appears (case-insensitive) in `text`. */
+  /** Returns the first enabled skill whose trigger appears (case-insensitive) in `text`. */
   findByTrigger(text: string): SkillRecord | undefined {
     const lower = text.toLowerCase();
-    for (const skill of this.skills.values()) {
+    for (const skill of this.list()) {
       for (const trigger of skill.manifest.triggers) {
         if (trigger && lower.includes(trigger.toLowerCase())) return skill;
       }

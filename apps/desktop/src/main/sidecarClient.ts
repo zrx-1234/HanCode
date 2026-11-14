@@ -83,6 +83,14 @@ export class SidecarClient {
     return await this.request({ type: "profiles.activate", name });
   }
 
+  async listSkills(): Promise<{ skills: Array<Record<string, unknown>> }> {
+    return await this.request({ type: "skills.list" }) as { skills: Array<Record<string, unknown>> };
+  }
+
+  async setDisabledSkills(disabled: string[]): Promise<{ skills: Array<Record<string, unknown>> }> {
+    return await this.request({ type: "skills.setDisabled", disabled }) as { skills: Array<Record<string, unknown>> };
+  }
+
   dispose(): void {
     this.child?.kill();
     this.child = undefined;
