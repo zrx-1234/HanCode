@@ -109,6 +109,7 @@ Before the first SVG page, output a confirmation listing: canvas dimensions, bod
 - **Template precedence**: when an inherited template slot is a bullet list but the §IX block is prose, the prose wins — widen or reflow the container to hold the paragraph, or drop that card; do not pour the sentence back into the list slot.
 - **Fit is a structure problem, not a font-size problem**: a block whose text only fits below its locked role size — or below the absolute 12px floor (CHART_STYLE_GUIDE §2.2) — is telling you the structure is wrong for this content, not that the font is too big. Reflow geometry first per the §1.0 execution order (widen / heighten the container, open spacing, or on free-design pages switch to a boxless structure, CHART_STYLE_GUIDE §11.3), then the bounded body-shrink last resort (§1.0). Table text classifies into roles like any other text and never renders below 12px; a table that only fits below that floor is a page that needs fewer columns or an upstream re-scope — surface the `warning:` per §1.0 rather than shrinking to squeeze.
 - **Mode precedence**: the locked mode shapes voice / register, not §IX's authored titles or page order. When a `§IX` title is a user-authored topic label, keep it — do not upgrade it to an assertion just because the mode (e.g. `pyramid`) favors them; mode title-tendencies apply only to AI-drafted titles.
+- **Punctuation — quotes and interpunct**: all visible SVG text obeys the Quotes & Interpunct Policy ([shared-standards.md §4](shared-standards.md)): no 「」『』 — Chinese text uses “” ‘’; English text uses `" "` `' '` (Japanese decks keep 「」 as their standard); the interpunct · appears only inside transliterated foreign person names — sentence / phrase / label connections use commas (，/ `,`) instead, and ·-chains (“背景·现状·展望”) are always rewritten. Transcribing source text that carries 「」? Swap the glyph to “”/`""` rather than carrying it over.
 
 > Note: block-level phrasing, applied *within* the page's `page_rhythm` density (below), not against it.
 
@@ -171,6 +172,7 @@ Before drawing each page, look up its entry in `page_charts` to decide which cha
 ## 3. Execution Guidelines
 
 - **Proximity**: group related elements with tight spacing; separate unrelated groups
+- **Containment grouping (包含关系组合)**: when composing any figure / chart / diagram, nest groups by the elements' actual containment relationships — a shape and the text it holds share one `<g>`; repeated units (card + its text, bar + its value label) become sub-groups nested inside the figure's parent group. Never flatten atoms directly under `<g id="chartArea">`. See the containment hierarchy in [shared-standards.md §4](shared-standards.md)
 - **Spec adherence**: follow color, layout, canvas format, and typography in the spec
 - **Template structure**: if templates exist, inherit the visual framework
 - **Main-agent ownership**: SVG generation must run in the main agent (not sub-agents) — pages share upstream context for cross-page visual continuity

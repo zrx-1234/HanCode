@@ -132,6 +132,21 @@ RAMP_MAX_RATIO = 5.0
 POSTER_SIZE_MODES = {'showcase'}
 POSTER_SIZE_STYLES = {'zine'}
 
+# --- Quotes & Interpunct Policy (references/shared-standards.md §4) ---
+# Corner brackets are banned in generated text (Chinese → “”, English → " ").
+# A Japanese deck (text contains kana) keeps 「」 as its standard quotes, so
+# the finding is downgraded to a warning there.
+CORNER_QUOTE_CHARS = '「」『』'  # 「」『』
+# Interpunct family: · (U+00B7 middle dot), ‧ (U+2027 hyphenation point),
+# ・ (U+30FB katakana middle dot — legitimate separator in Japanese text).
+INTERPUNCT_CHARS = '·‧・'
+# A chart area carrying this many loose atom children directly (no sub-<g>)
+# trips the flat-atom nesting warning (containment hierarchy, §4).
+CHART_FLAT_ATOM_THRESHOLD = 8
+
+# transform="..." function-call splitter (translate accumulation, §4 checks).
+_TRANSFORM_FUNC_RE = re.compile(r'([a-zA-Z]+)\s*\(([^)]*)\)')
+
 
 def _design_spec_is_brand(spec_path: Path) -> bool:
     """Return True when a design_spec.md frontmatter declares ``kind: brand``.
@@ -393,6 +408,15 @@ class SVGQualityChecker:
                 #    image_sources.json; skip in template mode.
                 if not self.template_mode:
                     self._check_sourced_image_attribution(content, svg_path, result)
+
+                # 11. Quotes & Interpunct Policy (corner brackets, interpunct
+                #     chains) on visible text.
+                self._check_text_punctuation(root, result)
+
+                # 12. Containment-hierarchy grouping (text-with-shape,
+                #     chartArea nesting) — heuristics on generated decks only.
+                if not self.template_mode:
+                    self._check_containment_grouping(root, result)
 
             # Determine pass/fail
             result['passed'] = len(result['errors']) == 0
@@ -752,6 +776,407 @@ class SVGQualityChecker:
                 return '<tspan> has non-empty tail text'
 
         return None
+
+    # ------------------------------------------------------------------
+    # Quotes & Interpunct Policy + containment grouping
+    # (references/shared-standards.md §4)
+    # ------------------------------------------------------------------
+
+    def _check_text_punctuation(self, root: ET.Element, result: Dict) -> None:
+        """Enforce the Quotes & Interpunct Policy (shared-standards.md §4).
+
+        Corner brackets 「」『』 are banned in generated text: Chinese
+        content uses “” ‘’, English uses " ". A Japanese deck (file text
+        contains kana) keeps 「」 as its typographic standard → the finding
+        downgrades to a warning there. Note a Chinese deck quoting one
+        Japanese word also counts as Japanese by this test — conservative
+        on purpose (never errors on legitimate Japanese typography).
+
+        The interpunct family (· ‧ ・) is legitimate only inside a
+        transliterated foreign person name (阿尔伯特·爱因斯坦 — a single
+        dot). One interpunct per text run warns for verification; two or
+        more in one run is a separator chain ("背景·现状·展望"), which no
+        person name can be → error. Japanese files skip the interpunct
+        check (・ is a legitimate Japanese separator); template mode
+        skips it too — template placeholder labels routinely use · and
+        the Executor rewrites them when adapting.
+        """
+        parent_map = self._build_parent_map(root)
+
+        per_run: List[Tuple[str, str]] = []  # (sample, joined text)
+        corpus: List[str] = []
+        for text_el in root.iter(f'{{{SVG_NS}}}text'):
+            joined = ''.join(text_el.itertext())
+            if not joined.strip():
+                continue
+            if self._element_under_defs(text_el, parent_map):
+                continue
+            per_run.append((joined.strip()[:24], joined))
+            corpus.append(joined)
+
+        if not per_run:
+            return
+
+        japanese_deck = self._text_contains_kana(''.join(corpus))
+
+        # --- Corner brackets 「」『』 ---
+        corner_runs = [
+            (sample, joined) for sample, joined in per_run
+            if any(ch in joined for ch in CORNER_QUOTE_CHARS)
+        ]
+        if corner_runs:
+            sample = corner_runs[0][0]
+            count = len(corner_runs)
+            if japanese_deck:
+                result['warnings'].append(
+                    f"Corner brackets 「」 in {count} text run(s) (e.g. {sample}) "
+                    "— downgraded to warning: this file's text contains Japanese "
+                    "kana, and Japanese decks keep 「」 as their standard quotes. "
+                    'Chinese/English runs must use “” / "".'
+                )
+            else:
+                result['errors'].append(
+                    f"Corner brackets 「」『』 banned in generated text — {count} "
+                    f"run(s) carry them (e.g. {sample}). Use standard quotes: "
+                    f'Chinese “” ‘’, English " " \' \'. Japanese decks (kana) '
+                    "keep 「」. See references/shared-standards.md §4."
+                )
+
+        # --- Interpunct family (· ‧ ・) ---
+        if japanese_deck or self.template_mode:
+            return
+
+        singles: List[str] = []
+        chains: List[Tuple[str, int]] = []
+        for sample, joined in per_run:
+            count = sum(joined.count(ch) for ch in INTERPUNCT_CHARS)
+            if count == 0:
+                continue
+            if count >= 2:
+                chains.append((sample, count))
+            else:
+                singles.append(sample)
+        if chains:
+            sample = chains[0][0]
+            result['errors'].append(
+                f"Interpunct separator chain — {len(chains)} text run(s) carry "
+                f"two or more interpunct dots (e.g. {sample}). A chain cannot be "
+                "a transliterated person name; connect phrases / sentences / "
+                "labels with commas (，/ ,). See references/shared-standards.md §4."
+            )
+        if singles:
+            sample = singles[0]
+            result['warnings'].append(
+                f"Interpunct · in {len(singles)} text run(s) (e.g. {sample}) — "
+                "legitimate only inside transliterated foreign person names "
+                "(阿尔伯特·爱因斯坦); connect sentences / phrases / labels with "
+                "commas (，/ ,) instead."
+            )
+
+    def _check_containment_grouping(self, root: ET.Element, result: Dict) -> None:
+        """Enforce the containment-hierarchy grouping rule (shared-standards
+        §4): a text lives in the <g> of the shape that contains it; repeated
+        units nest as sub-groups inside the figure group.
+
+        Two heuristic warnings (bbox-approximate by design — warning level
+        keeps the layout judgment human):
+
+        1. A <text> anchor sits inside enclosing shape bbox(s) while NO
+           enclosing shape shares a common <g> ancestor with the text —
+           the text should be grouped with its containing shape. Shapes
+           under rotate/scale/matrix transforms are skipped (undecidable
+           in canvas coordinates without false positives); page-background
+           shapes (≥80% of the canvas) are excluded.
+        2. <g id="chartArea"> carries loose atom children directly
+           (≥ CHART_FLAT_ATOM_THRESHOLD) — repeated units (shape + its
+           text) should be wrapped as sub-<g> and nested inside the
+           figure group.
+        """
+        viewbox = _parse_viewbox_values(root.get('viewBox') or '')
+        if viewbox is None:
+            return  # no canvas authority → background exclusion impossible
+        canvas_area = viewbox[2] * viewbox[3]
+
+        parent_map = self._build_parent_map(root)
+
+        # Shape candidates with accumulated translate offsets and their
+        # ancestor-<g> sets (precomputed once).
+        shapes: List[Tuple[ET.Element, float, float, float, float, float, frozenset]] = []
+        for elem in root.iter():
+            tag = _local_name(elem).lower()
+            if tag not in {'rect', 'circle', 'ellipse', 'polygon', 'path'}:
+                continue
+            if self._element_under_defs(elem, parent_map):
+                continue
+            offset = self._accumulate_translate(elem, parent_map)
+            if offset is None:
+                continue
+            bbox = self._shape_bbox_local(elem)
+            if bbox is None:
+                continue
+            dx, dy = offset
+            x0, y0, x1, y1 = bbox[0] + dx, bbox[1] + dy, bbox[2] + dx, bbox[3] + dy
+            area = (x1 - x0) * (y1 - y0)
+            if area <= 0 or area >= canvas_area * 0.8:
+                continue  # degenerate or page-background shape
+            shapes.append((elem, x0, y0, x1, y1, area,
+                           self._ancestor_g_set(elem, parent_map)))
+
+        if shapes:
+            ungrouped: List[Tuple[str, str]] = []
+            for text_el in root.iter(f'{{{SVG_NS}}}text'):
+                joined = ''.join(text_el.itertext()).strip()
+                if not joined:
+                    continue
+                if self._element_under_defs(text_el, parent_map):
+                    continue
+                anchor = self._text_anchor(text_el)
+                if anchor is None:
+                    continue
+                offset = self._accumulate_translate(text_el, parent_map)
+                if offset is None:
+                    continue
+                ax, ay = anchor[0] + offset[0], anchor[1] + offset[1]
+                enclosing = [
+                    entry for entry in shapes
+                    if entry[1] <= ax <= entry[3] and entry[2] <= ay <= entry[4]
+                ]
+                if not enclosing:
+                    continue
+                text_groups = self._ancestor_g_set(text_el, parent_map)
+                # Lenient by design: grouping with ANY enclosing shape passes —
+                # a decorative shape overlapping the text must not flag a text
+                # that is already grouped with its real container.
+                if any(entry[6] & text_groups for entry in enclosing):
+                    continue
+                smallest = min(enclosing, key=lambda entry: entry[5])
+                ungrouped.append((joined[:24], _local_name(smallest[0])))
+            if ungrouped:
+                sample, shape_tag = ungrouped[0]
+                result['warnings'].append(
+                    f"Containment grouping: {len(ungrouped)} text run(s) sit "
+                    f"inside a shape without sharing a <g> with it (e.g. "
+                    f"“{sample}” inside a <{shape_tag}>) — put a shape and the "
+                    "text it contains into one <g>, then nest units inside the "
+                    "figure group (shared-standards.md §4 containment hierarchy)."
+                )
+
+        # chartArea flat-atom nesting.
+        for g_el in root.iter(f'{{{SVG_NS}}}g'):
+            if (g_el.get('id') or '') != 'chartArea':
+                continue
+            atoms = [
+                child for child in g_el
+                if _local_name(child).lower() not in
+                {'g', 'defs', 'title', 'desc', 'metadata', 'style'}
+            ]
+            if len(atoms) >= CHART_FLAT_ATOM_THRESHOLD:
+                result['warnings'].append(
+                    f"<g id=\"chartArea\"> carries {len(atoms)} loose atom "
+                    f"children directly (>= {CHART_FLAT_ATOM_THRESHOLD}) — wrap "
+                    "repeated units (shape + its text) as sub-<g> and nest them "
+                    "inside the figure group (shared-standards.md §4 containment "
+                    "hierarchy)."
+                )
+
+    # --- shared geometry helpers for the two checks above ---
+
+    @staticmethod
+    def _build_parent_map(root: ET.Element) -> Dict[ET.Element, ET.Element]:
+        """Map every element to its parent (ElementTree keeps no backlinks)."""
+        parent_map: Dict[ET.Element, ET.Element] = {}
+        for parent in root.iter():
+            for child in parent:
+                parent_map[child] = parent
+        return parent_map
+
+    @staticmethod
+    def _element_under_defs(elem: ET.Element,
+                            parent_map: Dict[ET.Element, ET.Element]) -> bool:
+        """True when the element (or an ancestor) sits inside <defs>."""
+        cur: ET.Element | None = elem
+        while cur is not None:
+            if _local_name(cur).lower() == 'defs':
+                return True
+            cur = parent_map.get(cur)
+        return False
+
+    @staticmethod
+    def _text_contains_kana(corpus: str) -> bool:
+        """True when the corpus carries hiragana / katakana. U+30FB (・) is
+        deliberately excluded — an interpunct must not flag a deck as
+        Japanese by itself. Halfwidth katakana (U+FF66–FF9D) included;
+        U+FF65 (halfwidth middle dot) excluded for the same reason."""
+        for ch in corpus:
+            cp = ord(ch)
+            if (0x3040 <= cp <= 0x30FA or 0x30FC <= cp <= 0x30FF
+                    or 0x31F0 <= cp <= 0x31FF or 0xFF66 <= cp <= 0xFF9D):
+                return True
+        return False
+
+    @staticmethod
+    def _accumulate_translate(
+        elem: ET.Element, parent_map: Dict[ET.Element, ET.Element]
+    ) -> Tuple[float, float] | None:
+        """Sum translate() offsets along the ancestor chain (self included).
+
+        Returns (dx, dy), or None when the chain carries any non-translate
+        transform function (rotate / scale / matrix / skew) — the geometry
+        is then not comparable in canvas coordinates and callers skip the
+        element rather than risk false positives.
+        """
+        dx = dy = 0.0
+        cur: ET.Element | None = elem
+        while cur is not None:
+            raw = cur.get('transform')
+            if raw:
+                for name, args in _TRANSFORM_FUNC_RE.findall(raw):
+                    if name.lower() != 'translate':
+                        return None
+                    parts = re.split(r'[\s,]+', args.strip())
+                    try:
+                        if parts and parts[0]:
+                            dx += float(parts[0])
+                        if len(parts) > 1 and parts[1]:
+                            dy += float(parts[1])
+                    except ValueError:
+                        return None
+            cur = parent_map.get(cur)
+        return dx, dy
+
+    @staticmethod
+    def _text_anchor(text_el: ET.Element) -> Tuple[float, float] | None:
+        """First anchor point of a <text> (per-glyph lists take the first)."""
+        x_raw, y_raw = text_el.get('x'), text_el.get('y')
+        if x_raw is None or y_raw is None:
+            return None
+        try:
+            ax = float(re.split(r'[\s,]+', x_raw.strip())[0])
+            ay = float(re.split(r'[\s,]+', y_raw.strip())[0])
+        except (ValueError, IndexError):
+            return None
+        return ax, ay
+
+    @staticmethod
+    def _ancestor_g_set(elem: ET.Element,
+                        parent_map: Dict[ET.Element, ET.Element]) -> frozenset:
+        """Set of <g> ancestors of elem (self excluded)."""
+        out = set()
+        cur: ET.Element | None = parent_map.get(elem)
+        while cur is not None:
+            if _local_name(cur).lower() == 'g':
+                out.add(cur)
+            cur = parent_map.get(cur)
+        return frozenset(out)
+
+    @staticmethod
+    def _shape_bbox_local(elem: ET.Element) -> Tuple[float, float, float, float] | None:
+        """Local-coordinate bbox (x0, y0, x1, y1) for simple shapes; None when
+        the geometry is missing or unparseable. Paths are approximated from
+        visited command endpoints (curve bulge ignored — the fuzz only feeds
+        warning-level containment tests)."""
+        tag = _local_name(elem).lower()
+        try:
+            if tag == 'rect':
+                x = float(elem.get('x', '0'))
+                y = float(elem.get('y', '0'))
+                w = float(elem.get('width', '0'))
+                h = float(elem.get('height', '0'))
+                if w <= 0 or h <= 0:
+                    return None
+                return (x, y, x + w, y + h)
+            if tag == 'circle':
+                cx = float(elem.get('cx', '0'))
+                cy = float(elem.get('cy', '0'))
+                r = float(elem.get('r', '0'))
+                if r <= 0:
+                    return None
+                return (cx - r, cy - r, cx + r, cy + r)
+            if tag == 'ellipse':
+                cx = float(elem.get('cx', '0'))
+                cy = float(elem.get('cy', '0'))
+                rx = float(elem.get('rx', '0'))
+                ry = float(elem.get('ry', '0'))
+                if rx <= 0 or ry <= 0:
+                    return None
+                return (cx - rx, cy - ry, cx + rx, cy + ry)
+            if tag == 'polygon':
+                nums = [float(v) for v in
+                        re.split(r'[\s,]+', (elem.get('points') or '').strip()) if v]
+                if len(nums) < 4:
+                    return None
+                xs, ys = nums[0::2], nums[1::2]
+                return (min(xs), min(ys), max(xs), max(ys))
+            if tag == 'path':
+                return SVGQualityChecker._path_bbox(elem.get('d') or '')
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    _PATH_ARITY = {'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4,
+                   'Q': 4, 'T': 2, 'A': 7, 'Z': 0}
+
+    @classmethod
+    def _path_bbox(cls, d: str) -> Tuple[float, float, float, float] | None:
+        """Approximate a path bbox from visited command endpoints.
+
+        Command-aware: arc flags / radii are not mistaken for coordinates
+        because each command consumes exactly its own argument count.
+        Relative (lowercase) commands accumulate deltas from the current
+        point; implicit repetition (extra argument groups under the same
+        command, and lineto-after-moveto) is handled. Curve bulge beyond
+        endpoints is ignored.
+        """
+        if not d.strip():
+            return None
+        tokens = re.findall(r'([A-Za-z])|(-?\d*\.?\d+(?:[eE][+-]?\d+)?)', d)
+        cur_x = cur_y = 0.0
+        sub_x = sub_y = 0.0
+        xs: List[float] = []
+        ys: List[float] = []
+        cmd: str | None = None
+        args: List[float] = []
+        for letter, number in tokens:
+            if letter:
+                if cmd is not None and args:
+                    pass  # malformed leftover args — drop them
+                cmd = letter
+                args = []
+                if cmd == 'Z' or cmd == 'z':
+                    cur_x, cur_y = sub_x, sub_y
+                    xs.append(cur_x)
+                    ys.append(cur_y)
+                continue
+            if cmd is None:
+                continue  # stray number before any command
+            args.append(float(number))
+            need = cls._PATH_ARITY.get(cmd.upper(), 2)
+            if len(args) < need:
+                continue
+            relative = cmd.islower()
+            if cmd.upper() in ('M', 'L', 'T'):
+                ax, ay = args[0], args[1]
+                cur_x, cur_y = (cur_x + ax, cur_y + ay) if relative else (ax, ay)
+                if cmd.upper() == 'M':
+                    sub_x, sub_y = cur_x, cur_y
+            elif cmd.upper() == 'H':
+                cur_x = cur_x + args[0] if relative else args[0]
+            elif cmd.upper() == 'V':
+                cur_y = cur_y + args[0] if relative else args[0]
+            elif cmd.upper() in ('C', 'S', 'Q', 'A'):
+                ex, ey = args[-2], args[-1]
+                cur_x, cur_y = (cur_x + ex, cur_y + ey) if relative else (ex, ey)
+            xs.append(cur_x)
+            ys.append(cur_y)
+            args = []
+            # implicit repetition: moveto → lineto of the same case
+            if cmd == 'M':
+                cmd = 'L'
+            elif cmd == 'm':
+                cmd = 'l'
+        if not xs:
+            return None
+        return (min(xs), min(ys), max(xs), max(ys))
 
     def _check_image_references(self, root: ET.Element, svg_path: Path, result: Dict):
         """Check image file existence and resolution vs display size."""
@@ -1286,6 +1711,8 @@ class SVGQualityChecker:
             return 'viewBox issues'
         elif 'foreignObject' in error_msg:
             return 'foreignObject'
+        elif 'Corner brackets' in error_msg or 'Interpunct separator' in error_msg:
+            return 'Text punctuation'
         elif 'font' in error_msg.lower():
             return 'Font issues'
         else:
@@ -2041,6 +2468,7 @@ class SVGQualityChecker:
             print(f"  2. viewBox issues: root viewBox is the canvas authority (see references/canvas-formats.md)")
             print(f"  3. foreignObject: Use <text> + <tspan> for manual line breaks")
             print(f"  4. Font issues: use PPT-safe exported typefaces (e.g. Microsoft YaHei / Arial / Consolas)")
+            print(f"  5. Text punctuation: no corner brackets 「」『』 (Chinese → “”, English → \" \"); interpunct · only inside transliterated person names — connect phrases/sentences with commas")
 
     def _print_animation_summary(self):
         """Print animations.json validation issues if present."""

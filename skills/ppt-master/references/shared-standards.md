@@ -245,6 +245,24 @@ Color: use the deck's primary brand color for emphasis. Reserve green/red for ac
 </text>
 ```
 
+### Quotes & Interpunct Policy (Mandatory)
+
+All generated deck text — visible SVG text, `design_spec.md §IX` content, `deck_brief.md`, and speaker notes — obeys one punctuation policy:
+
+**Corner brackets 「」『』 are banned.** Use the standard quotes of the content's language: Chinese text uses “” ‘’ (curly full-width quotes); English text uses `" "` `' '`. `「」` reads as Japanese/Taiwanese-style quotation and is an AI-tell in mainland-Chinese business decks. Transcribing source material that itself carries 「」? Normalize the glyph to “”/`""` (a shape swap never changes meaning). Keep 「」 only when the deck language is Japanese (text contains kana), where it is the correct standard.
+
+**The interpunct · connects person names only.** The one legitimate use is inside a transliterated foreign person name (阿尔伯特·爱因斯坦 / 史蒂夫·乔布斯 — a single ·). Everything else — sentence connection, phrase chaining, label stacking (“背景·现状·展望”， “FY 2025 · QUARTERLY REVIEW”) — uses commas instead: Chinese text uses the full-width ，; English text uses the plain comma `,`. A text run carrying two or more · (“A·B·C”) is by definition a separator chain, never a person name — rewrite it with commas or restructure the list.
+
+Enforcement (`svg_quality_checker.py`, per file):
+
+| Violation | Level |
+|---|---|
+| 「」『』 in visible text | **error** — downgraded to warning when the file's text contains Japanese kana (Japanese decks keep their standard quotes) |
+| One · in a text run | **warning** — verify it is a person-name interpunct; connect everything else with commas |
+| ≥2 · in one text run | **error** — a separator chain cannot be a person name |
+
+> Note: this policy governs *generated content* — SVG pages, spec content, brief, notes. Skill docs and chat confirmations are not deck content. Japanese decks additionally keep ・ (U+30FB) as a legitimate separator; the interpunct check skips Japanese-language files entirely.
+
 ### Element Grouping (Mandatory)
 
 Wrap logically related elements in top-level `<g id="...">` groups. Produces PowerPoint groups in PPTX, making slides easier to select/move/edit and providing stable anchors for optional per-element entrance animation.
@@ -273,6 +291,23 @@ Wrap logically related elements in top-level `<g id="...">` groups. Produces Pow
 - Leave many top-level `<rect>` / `<text>` / `<path>` elements ungrouped; fallback animation is capped at 8 primitives and dense flat pages may skip animation.
 - Split every icon, text line, or decorative mark into separate top-level groups; that creates too many click steps.
 - Use anonymous top-level groups. Every top-level semantic group needs a descriptive `id`.
+
+**Containment hierarchy — nest groups by actual containment (图表嵌套分组).** Top-level grouping (above) decides what becomes one PPTX group / animation step; the structure *inside* follows the elements' real containment relationships, built bottom-up in sequence:
+
+1. **A text lives in the `<g>` of the shape that contains it** (文本框和其所在的图形组合). The label on a card, the number inside a KPI tile, the caption on a callout — shape + its text form one unit, never the shape in one group and its text loose or in a sibling group.
+2. **Child units nest into the parent figure's `<g>`** (子图形和总图形组合). A chart / diagram area wraps its repeated units as sub-groups:
+
+   ```xml
+   <g id="figure-pricing">
+     <g id="unit-1"><rect .../><text .../></g>
+     <g id="unit-2"><rect .../><text .../></g>
+   </g>
+   ```
+
+   Do NOT flatten every atom (bars, labels, ticks, boxes) directly under one big container group — `<g id="chartArea">` with a pile of loose `<rect>` / `<text>` siblings defeats selection and editing in PowerPoint and reads as generated filler. Wrap each repeated unit (shape + its text) as a sub-`<g>` first, then nest the units inside the figure group.
+3. **Nesting does not change the 3–8 top-level budget or animation anchors.** Entrance animation anchors on top-level groups; nested sub-groups still export as PPTX groups (selectable / movable as units inside their parent).
+
+`svg_quality_checker.py` warns when a `<text>` anchor sits inside a shape's bbox without sharing any `<g>` ancestor with that shape, and when `<g id="chartArea">` carries many loose atom children directly.
 
 **Example**:
 
