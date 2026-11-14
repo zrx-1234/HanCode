@@ -126,6 +126,8 @@ Checks include:
 - `viewBox`
 - banned elements
 - line-break structure
+- quotes & interpunct policy (shared-standards.md §4): corner brackets 「」『』 are errors — downgraded to warnings on Japanese decks (kana detected); an interpunct · warns (person names only) and ·-chains error
+- containment grouping (shared-standards.md §4): warns when a text sits inside a shape without sharing a `<g>` with it, and when `<g id="chartArea">` carries loose atoms directly instead of nested unit sub-groups
 
 ## `svg_position_calculator.py`
 
