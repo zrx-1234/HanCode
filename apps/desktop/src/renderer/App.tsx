@@ -69,7 +69,8 @@ type ProfileSummary = { name: string; active: boolean };
 type ConversationMessage =
   | { id: string; taskId: string; role: "user"; text: string; images?: string[] }
   | { id: string; taskId: string; role: "assistant"; text: string; thinking: string; thinkingOpen: boolean; status: "streaming" | "done" | "error" | "stopped"; taskStartMs?: number; taskEndMs?: number | null }
-  | { id: string; taskId: string; role: "system"; kind: "compacted"; removedMessages?: number };
+  | { id: string; taskId: string; role: "system"; kind: "compacted"; removedMessages?: number }
+  | { id: string; taskId: string; role: "system"; kind: "memory"; memoryAdded: number; memoryRemoved: number };
 
 /** Image attached to the composer: bare base64 payload plus its media type. */
 type Attachment = { id: string; name: string; mediaType: string; data: string };
@@ -158,6 +159,7 @@ const dictionary = {
     historyFolded: "▸ 展开历史对话（{count} 条消息）",
     contextCompacted: "✦ 已压缩上下文：{count} 条早期消息已摘要",
     contextCompactedNoCount: "✦ 已压缩上下文（早期对话已摘要）",
+    memoryUpdated: "💾 已更新持久记忆（+{added} / -{removed} 条，将在下次任务生效）",
     tools: "工具",
     noTools: "暂无工具调用。",
     subAgents: "子 Agent",
@@ -229,6 +231,7 @@ const dictionary = {
     historyFolded: "▸ Show earlier conversation ({count} messages)",
     contextCompacted: "✦ Context compacted: {count} earlier messages summarized",
     contextCompactedNoCount: "✦ Context compacted (earlier conversation summarized)",
+    memoryUpdated: "💾 Persistent memory updated (+{added} / -{removed} entries, effective next task)",
     tools: "Tools",
     noTools: "No tools yet.",
     subAgents: "Sub-agents",
@@ -719,6 +722,13 @@ export default function App() {
         trackSubAgentFinish(event.taskId, "done");
         finishTask(event.taskId, "done");
         break;
+      case "memory.updated":
+        // Post-task memory review distilled durable facts; surface as a light divider.
+        setMessages(items => [
+          ...items,
+          { id: `memory-${event.taskId}-${items.length}`, taskId: event.taskId.split("/")[0], role: "system", kind: "memory" as const, memoryAdded: event.added, memoryRemoved: event.removed },
+        ]);
+        break;
       case "run.refused":
       case "run.max_turns":
       case "run.stopped":
@@ -1105,6 +1115,10 @@ function formatDuration(ms: number): string {
 
 const ConversationBubble = memo(function ConversationBubble({ message, t, onToggleThinking }: { message: ConversationMessage; t: (key: keyof typeof dictionary.en) => string; onToggleThinking: (id: string) => void }) {
   if (message.role === "system") {
+    if (message.kind === "memory") {
+      const text = t("memoryUpdated").replace("{added}", String(message.memoryAdded)).replace("{removed}", String(message.memoryRemoved));
+      return <div className="context-divider memory-divider">{text}</div>;
+    }
     const text = message.removedMessages !== undefined
       ? t("contextCompacted").replace("{count}", String(message.removedMessages))
       : t("contextCompactedNoCount");
