@@ -20,7 +20,7 @@ description: >
 >
 > 1. **SERIAL EXECUTION** — Steps MUST be executed in order; the output of each step is the input for the next. Non-BLOCKING adjacent steps may proceed continuously once prerequisites are met, without waiting for the user to say "continue"
 > 2. **BLOCKING = HARD STOP** — Steps marked ⛔ BLOCKING require a full stop; the AI MUST wait for an explicit user response before proceeding and MUST NOT make any decisions on behalf of the user
-> 3. **NO CROSS-PHASE BUNDLING** — Cross-phase bundling is FORBIDDEN. (Note: the Strategist confirmation stage in Step 4 is ⛔ BLOCKING — the AI MUST present recommendations and wait for explicit user confirmation before proceeding. Once the user confirms, all subsequent non-BLOCKING steps — design spec output, SVG generation, speaker notes, and post-processing — may proceed automatically without further user confirmation)
+> 3. **NO CROSS-PHASE BUNDLING** — Cross-phase bundling is FORBIDDEN. (Note: the Strategist confirmation stage in Step 4 is ⛔ BLOCKING — the AI MUST present recommendations and wait for explicit user confirmation before proceeding. The **deck brief gate** in Step 4 is likewise ⛔ BLOCKING — the per-page plan (deck_brief.md) MUST be presented and approved before any image/SVG work. Once both gates pass, all subsequent non-BLOCKING steps — SVG generation, speaker notes, and post-processing — may proceed automatically without further user confirmation)
 > 4. **GATE BEFORE ENTRY** — Each Step has prerequisites (🚧 GATE) listed at the top; these MUST be verified before starting that Step
 > 5. **NO SPECULATIVE EXECUTION** — "Pre-preparing" content for subsequent Steps is FORBIDDEN (e.g., writing SVG code during the Strategist phase)
 > 6. **NO SUB-AGENT SVG GENERATION** — Executor Step 6 SVG generation is context-dependent and MUST be completed by the current main agent end-to-end. Delegating page SVG generation to sub-agents is FORBIDDEN
@@ -462,6 +462,32 @@ python3 ${SKILL_DIR}/scripts/analyze_images.py <project_path>/images
 **Output**:
 - `<project_path>/design_spec.md` — human-readable design narrative
 - `<project_path>/spec_lock.md` — machine-readable execution contract (skeleton: `templates/spec_lock_reference.md`); Executor re-reads before every page
+- `<project_path>/deck_brief.md` — human-language per-page plan (see the Deck Brief gate below)
+
+**⛔ BLOCKING — Deck Brief gate (PPT 方案书，MANDATORY on every deck)**:
+
+After `design_spec.md` / `spec_lock.md` are written and **before any image generation or SVG work**, Strategist MUST produce `<project_path>/deck_brief.md` — a **plain-language, per-page plan for the user to review**, derived from `design_spec.md §IX` (same page count, same order; the brief is a translation, never a redesign). Then **present the FULL table in chat and stop** — no Image/Executor step may start until the user explicitly approves or amends it.
+
+`deck_brief.md` structure (fixed template, rendered in the user's language):
+
+```markdown
+# PPT 方案书（供审核）
+
+总页数：N 页 ｜ 画布：<format> ｜ 视觉风格：<style> ｜ 叙事模式：<mode> ｜ 正文基线：<px>px
+
+| 页码 | 页面标题 | 本页内容（实际要点，非标签） | 排版 | 插图 |
+|---|---|---|---|---|
+| P01 | <标题> | <本页要放的实际文字素材要点> | <页面分区结构，一句话> | <无 / 流程图 / 柱状图 / AI 配图 / ...> |
+| P02 | ... | ... | ... | ... |
+```
+
+Rules:
+- **Per-page fields are mandatory and concrete**: 内容 column writes the actual content points (real sentences/keywords from §IX, not "相关内容"); 排版 column describes the page's zoning (e.g. "上导语 + 中部流程图 + 底部三要点"); 插图 column names the visual type per page (`无` is a valid, expected answer).
+- **排版 column vocabulary includes the plain mode**: a page may be planned as `白纸黑字`（plain — full-width text, no diagrams/cards/furniture, optional one image; spec_lock `page_rhythm: plain`）or `文字+图片`（plain with one image）. Strategist recommends `plain` for prose-heavy pages with no data to visualize; the **user may flip ANY page to plain (or back to a structured mode) when approving the brief** — honor it without argument, sync the page's `page_rhythm` tag in `spec_lock.md`. A whole-plain deck is legitimate on request.
+- The brief MUST list **every** page — including cover, dividers, TOC, closing.
+- On user feedback, amend the affected rows, sync every change back into `design_spec.md §IX` and `spec_lock.md` (page count / rhythm / charts entries), and re-present the amended table. Loop until explicit approval ("可以" / "通过" / "approve" or an amendment with no further objection after re-presenting).
+- An approval of the deck brief implies approval of the underlying §IX page plan; the refine-spec opt-in (below) remains available for deeper revision of non-outline fields.
+- **Exemptions — preservation paths only**: `beautify-pptx` and `template-fill-pptx` transcribe the source deck verbatim (page order and wording fixed by their own contracts) — no brief gate on those routes. The main pipeline, `create-template` deck generation, and any route that authors a new outline MUST run the gate.
 
 **✅ Checkpoint — Phase deliverables complete, auto-proceed to next step**:
 ```markdown
@@ -472,6 +498,7 @@ python3 ${SKILL_DIR}/scripts/analyze_images.py <project_path>/images
 - [x] Spec-refinement opt-in line appended (default OFF; only the user's explicit request enters the refine-spec workflow)
 - [x] Design Specification & Content Outline generated
 - [x] Execution lock (spec_lock.md) generated
+- [x] Deck brief (deck_brief.md) presented in chat and explicitly approved by the user
 - [ ] **Next**: Auto-proceed to [Image_Generator / Executor] phase
 ```
 
@@ -479,7 +506,7 @@ python3 ${SKILL_DIR}/scripts/analyze_images.py <project_path>/images
 
 ### Step 5: Image Acquisition Phase (Conditional)
 
-🚧 **GATE**: Step 4 complete; Design Specification & Content Outline generated and user confirmed. Any formula rows already have `Acquire Via: formula` and `Status: Rendered`.
+🚧 **GATE**: Step 4 complete; Design Specification & Content Outline generated and user confirmed; **deck brief (deck_brief.md) presented and explicitly approved by the user**. Any formula rows already have `Acquire Via: formula` and `Status: Rendered`.
 
 > **Trigger**: At least one row in the resource list has `Acquire Via: ai`, `web`, and/or `slice`. If every row is `user`, `formula`, or `placeholder`, skip to Step 6.
 

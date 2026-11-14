@@ -2,7 +2,7 @@
   "$schema": "./skill.schema.json",
   "name": "ppt-master",
   "description": "AI 生成 PPT:从 PDF/DOCX/URL/Markdown 生成可原生编辑的 PPTX。多角色协作,逐页手写 SVG 后导出。",
-  "version": "2.7.0",
+  "version": "2.9.0",
   "triggers": [
     "做PPT",
     "做个PPT",
@@ -20,5 +20,5 @@
   "requiresPython": true,
   "requirements": "requirements.txt",
   "recommendedMaxTurns": 120,
-  "notes": "逐页 SVG 由主 agent 手写(SKILL.md 明确禁止脚本批量生成),属长流程;依赖 Python 及 python-pptx/PyMuPDF/mammoth/Pillow/flask 等。Windows 上若 python3 不可用,改用 python。"
+  "notes": "逐页 SVG 由主 agent 手写(SKILL.md 明确禁止脚本批量生成),属长流程;依赖 Python 及 python-pptx/PyMuPDF/mammoth/Pillow/flask 等。Windows 上若 python3 不可用,改用 python。v2.8: 生成前必须输出 deck_brief.md 逐页方案书并等待用户批准(BLOCKING 门,beautify/template-fill 豁免);标题语气多样化、header 轮换、字重梯度降 AI 味。v2.9: page_rhythm 新增 plain(白纸黑字)档——纯排版页/文字+单图页,无图表无卡片;方案书排版列显式列出,用户可将任意页改设 plain。"
 }

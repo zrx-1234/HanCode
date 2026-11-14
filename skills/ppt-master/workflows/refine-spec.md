@@ -22,6 +22,8 @@ The user **explicitly asks** to refine / review / revise the spec before generat
 
 **Prerequisite**: the Strategist confirmation stage is settled (mode + visual style + the rest). This pass revises the spec produced from that stage; it does not re-open the confirmation stage itself.
 
+**Relation to the deck brief gate (SKILL.md Step 4)**: the deck brief (`deck_brief.md`) is the mandatory lightweight, plain-language per-page plan every deck stops for; this workflow is the deeper, opt-in pass over the full technical spec (color / typography / layout / icons / image strategy / page rhythm — fields the brief table does not surface). They compose: the brief gate runs first (or the user jumps straight here by asking for full-spec refinement); revisions from either path land in both `design_spec.md` and `spec_lock.md`.
+
 ---
 
 ## Step 1: Produce the full spec
