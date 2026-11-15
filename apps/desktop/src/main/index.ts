@@ -1,10 +1,20 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
 import { copyFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { SidecarClient } from "./sidecarClient";
+import { serveWorkspaceImage } from "./imageProtocol";
+import { IMAGE_PROTOCOL_SCHEME } from "../shared/imageUrl";
+
+// Standard+secure lets the dev http origin and the packaged file:// origin both
+// load `hancode-img` resources as images. Must run before app ready.
+protocol.registerSchemesAsPrivileged([
+  { scheme: IMAGE_PROTOCOL_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
 
 let mainWindow: InstanceType<typeof BrowserWindow> | undefined;
 let sidecar: SidecarClient;
+/** Canonical root of the open workspace; the boundary for image serving. */
+let imageWorkspaceRoot: string | undefined;
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -35,6 +45,15 @@ app.whenReady().then(() => {
   ensureUserConfig();
   sidecar = new SidecarClient(app);
   registerIpc();
+  // Serves workspace images to <img> tags in the renderer; validation (path
+  // containment, extension whitelist, size cap) happens in serveWorkspaceImage.
+  protocol.handle(IMAGE_PROTOCOL_SCHEME, async request => {
+    const result = await serveWorkspaceImage(request.url, imageWorkspaceRoot);
+    if (result.status === 200) {
+      return new Response(new Uint8Array(result.buffer), { headers: { "content-type": result.contentType } });
+    }
+    return new Response(result.message, { status: result.status });
+  });
   createWindow();
 
   app.on("activate", () => {
@@ -76,7 +95,11 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("workspace:open", async (_event, workspacePath: string) => {
-    return await sidecar.openWorkspace(workspacePath);
+    const info = await sidecar.openWorkspace(workspacePath) as { workspaceRoot?: string };
+    // loadConfig already realpath-resolves the root; keep it as the serving
+    // boundary so images from a previous workspace stop resolving after a switch.
+    imageWorkspaceRoot = info.workspaceRoot;
+    return info;
   });
 
   ipcMain.handle("workspace:show-in-folder", async (_event, workspacePath: string) => {

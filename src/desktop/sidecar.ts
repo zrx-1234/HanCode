@@ -73,7 +73,7 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
           config,
           // System prompt is a frozen snapshot per task sequence — memory edits
           // mid-session land on disk and enter the prompt from the next task.
-          system: buildSystemPrompt(config.workspaceRoot, config.memory),
+          system: buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }),
           session,
           permissionMode: pendingPermissionMode,
         };
@@ -185,7 +185,7 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         await saveDisabledSkills(command.disabled);
         getSkillRegistry().setDisabled(new Set(command.disabled));
         if (workspace) {
-          workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory);
+          workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true });
         }
         sendResponse(command.id, true, { skills: skillSummaries() });
         return;
@@ -219,7 +219,7 @@ function skillSummaries(): Array<Record<string, unknown>> {
 function reloadWorkspaceConfig(): void {
   if (!workspace) return;
   workspace.config = loadConfig(workspace.config.workspaceRoot);
-  workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory);
+  workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true });
 }
 
 function workspaceInfo(state: WorkspaceState) {
@@ -303,7 +303,7 @@ async function runTask(taskId: string, prompt: string | ReturnType<typeof buildU
       // The review may have edited memory; rebuild the frozen prompt so the
       // next task starts with the updated snapshot.
       if (workspace) {
-        workspace.system = buildSystemPrompt(current.config.workspaceRoot, current.config.memory);
+        workspace.system = buildSystemPrompt(current.config.workspaceRoot, current.config.memory, { inlineImages: true });
       }
     }
   }

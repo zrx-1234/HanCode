@@ -413,6 +413,23 @@ button.primary:hover:not(:disabled) {
   object-fit: contain;
 }
 
+/* Images embedded in assistant markdown (model-generated deliverables). */
+.markdown-body .chat-image {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  display: block;
+  margin: 6px 0;
+}
+
+/* Placeholder shown when an embed cannot be resolved (missing file, wrong
+ * extension, no workspace) — muted so it reads as a caption, not an error. */
+.chat-image-missing {
+  color: var(--muted);
+  font-size: 0.85em;
+  font-style: italic;
+}
+
 .composer-footer {
   display: flex;
   align-items: center;

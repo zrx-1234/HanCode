@@ -3,12 +3,21 @@ import { loadMemory, renderMemoryBlock } from "../memory";
 import type { MemoryConfig } from "../config";
 
 /**
+ * Renderer capabilities that change how the model should shape its replies.
+ * Desktop passes `{ inlineImages: true }` so produced images show up in chat;
+ * CLI stays text-only and omits this (no markdown noise in the terminal).
+ */
+export type PromptUiOptions = {
+  inlineImages: boolean;
+};
+
+/**
  * Builds the system prompt for a run. `memory` gates the persistent-memory
  * section; when enabled the current MEMORY.md entries are rendered as a frozen
  * snapshot inside a fenced block (writes during the run land on disk but do
  * not change this prompt — the next task picks them up).
  */
-export function buildSystemPrompt(workspaceRoot: string, memory?: MemoryConfig): string {
+export function buildSystemPrompt(workspaceRoot: string, memory?: MemoryConfig, ui?: PromptUiOptions): string {
   const skills = getSkillRegistry().list();
   const memoryBlock = memory && memory.enabled ? renderMemoryBlock(loadMemory()) : "";
   const memorySection = memoryBlock
@@ -16,6 +25,9 @@ export function buildSystemPrompt(workspaceRoot: string, memory?: MemoryConfig):
     : "";
   const skillsSection = skills.length > 0
     ? `\n\n## Skills\nSome workflows are packaged as skills. When the user's request matches a skill trigger, call the \`skill\` tool with the skill name to load its full instructions before proceeding, then follow those instructions using the available tools (bash, read_file, write_file, edit_file, etc.). Skill instructions reference bundled Python scripts via an absolute path you can invoke with \`bash\`; on Windows use \`python\` instead of \`python3\` if \`python3\` is not on PATH.\nAvailable skills:\n${skills.map(s => `- ${s.name}: ${s.manifest.description} (triggers: ${s.manifest.triggers.slice(0, 4).join(", ")})`).join("\n")}`
+    : "";
+  const inlineImagesSection = ui?.inlineImages
+    ? `\n\n## Inline images\nThe chat UI renders markdown image embeds inline. When this task creates or modifies an image file in the workspace (PNG, JPG, JPEG, WebP, GIF, or SVG) — e.g. charts, rendered diagrams, generated or edited images — embed each such image in your final response as markdown: ![short description](workspace-relative-path). Path rules:\n- Use the workspace-relative path with forward slashes, e.g. \`![revenue chart](.hancode/charts/revenue.png)\`.\n- Embed each produced image exactly once; do not repeat an image or embed files you only read for analysis.\n- Never embed base64 data, absolute paths, or file:// URLs.`
     : "";
 
   return `You are HanCode, a minimal coding agent running locally in a fixed workspace.
@@ -40,5 +52,5 @@ Rules:
 - Stop using tools once you have enough information to answer or complete the requested change; do not call speculative follow-up tools.
 - If a repeated tool call is refused, use the previous result already in context and finish or choose a genuinely different safe action.
 - When a task can be split into multiple independent sub-tasks, use the agent tool to dispatch them concurrently. Give each sub-agent a self-contained prompt and an optional id so you can map results back to sub-tasks. Do not use the agent tool for simple tasks that can be completed in the current context in one step. Sub-agents cannot spawn further sub-agents.
-- Keep final responses concise: summarize what changed, commands/tests run, and any remaining issue.${memorySection}${skillsSection}`;
+- Keep final responses concise: summarize what changed, commands/tests run, and any remaining issue.${inlineImagesSection}${memorySection}${skillsSection}`;
 }

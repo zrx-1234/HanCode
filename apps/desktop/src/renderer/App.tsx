@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import type { AgentEvent, ConfirmationRequest, PermissionMode, UsageTotals } from "../../../../src/agent/types";
 import type { HanCodeDesktopApi } from "../preload";
+import { resolveImageSrc } from "./imageSrc";
+import { IMAGE_PROTOCOL_SCHEME } from "../shared/imageUrl";
 
 declare global {
   interface Window {
@@ -899,7 +901,7 @@ export default function App() {
                 {t("historyFolded").replace("{count}", String(foldIndex))}
               </button>
             )}
-            {visibleMessages.map(message => <ConversationBubble key={message.id} message={message} t={t} onToggleThinking={toggleThinking} />)}
+            {visibleMessages.map(message => <ConversationBubble key={message.id} message={message} t={t} onToggleThinking={toggleThinking} workspaceRoot={workspaceInfo?.workspaceRoot} />)}
             <div ref={conversationEndRef} />
           </div>
           <div className="composer">
@@ -1208,7 +1210,7 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
-const ConversationBubble = memo(function ConversationBubble({ message, t, onToggleThinking }: { message: ConversationMessage; t: (key: keyof typeof dictionary.en) => string; onToggleThinking: (id: string) => void }) {
+const ConversationBubble = memo(function ConversationBubble({ message, t, onToggleThinking, workspaceRoot }: { message: ConversationMessage; t: (key: keyof typeof dictionary.en) => string; onToggleThinking: (id: string) => void; workspaceRoot?: string }) {
   if (message.role === "system") {
     if (message.kind === "memory") {
       const text = t("memoryUpdated").replace("{added}", String(message.memoryAdded)).replace("{removed}", String(message.memoryRemoved));
@@ -1231,10 +1233,10 @@ const ConversationBubble = memo(function ConversationBubble({ message, t, onTogg
       </article>
     );
   }
-  return <AssistantBubble message={message} t={t} onToggleThinking={onToggleThinking} />;
+  return <AssistantBubble message={message} t={t} onToggleThinking={onToggleThinking} workspaceRoot={workspaceRoot} />;
 });
 
-function AssistantBubble({ message, t, onToggleThinking }: { message: AssistantMessage; t: (key: keyof typeof dictionary.en) => string; onToggleThinking: (id: string) => void }) {
+function AssistantBubble({ message, t, onToggleThinking, workspaceRoot }: { message: AssistantMessage; t: (key: keyof typeof dictionary.en) => string; onToggleThinking: (id: string) => void; workspaceRoot?: string }) {
   const streaming = message.status === "streaming";
   const [, tick] = useState(0);
   useEffect(() => {
@@ -1256,21 +1258,42 @@ function AssistantBubble({ message, t, onToggleThinking }: { message: AssistantM
           {message.thinkingOpen && <pre>{message.thinking}</pre>}
         </section>
       )}
-      <MarkdownContent text={message.text || "…"} highlight={!streaming} />
+      <MarkdownContent text={message.text || "…"} highlight={!streaming} workspaceRoot={workspaceRoot} />
     </article>
   );
 }
 
-const MarkdownContent = memo(function MarkdownContent({ text, highlight = true }: { text: string; highlight?: boolean }) {
+/**
+ * Sanitization stays as react-markdown's default for everything except the
+ * workspace-image protocol, whose URLs the default transform would strip.
+ */
+function markdownUrlTransform(url: string): string {
+  if (url.toLowerCase().startsWith(`${IMAGE_PROTOCOL_SCHEME}:`)) return url;
+  return defaultUrlTransform(url);
+}
+
+const MarkdownContent = memo(function MarkdownContent({ text, highlight = true, workspaceRoot }: { text: string; highlight?: boolean; workspaceRoot?: string }) {
   return (
     <div className="markdown-body">
       <ReactMarkdown
         skipHtml
         remarkPlugins={[remarkGfm]}
         rehypePlugins={highlight ? [rehypeHighlight] : []}
+        urlTransform={markdownUrlTransform}
         components={{
           a({ href, children }) {
             return <a href={href} onClick={event => handleMarkdownLinkClick(event, href)}>{children}</a>;
+          },
+          // Workspace/remote image embeds render inline; anything unresolvable
+          // (missing file, non-image ext, no workspace) shows a muted placeholder
+          // instead of a broken <img> icon.
+          img({ src, alt }) {
+            const resolved = resolveImageSrc(src, workspaceRoot);
+            if (!resolved) {
+              const label = alt || src;
+              return label ? <span className="chat-image-missing">{label}</span> : null;
+            }
+            return <img className="chat-image" src={resolved} alt={alt ?? ""} loading="lazy" />;
           },
         }}
       >
