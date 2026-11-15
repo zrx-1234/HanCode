@@ -254,6 +254,8 @@ bun run desktop:build
 
 Desktop 模式下通过 GUI 选择工作区、输入任务，Agent 在后台 Sidecar 进程中运行，结果实时展示在界面中。输入框支持**粘贴或拖入图片**（PNG/JPEG/WebP/GIF，最多 6 张、单张 ≤ 4MB），随消息一起发送给模型——配合视觉模型即可「发图提问」。任务运行中随时可点 **Stop** 停止：模型输出立即中断，正在执行的 `bash` / `run_command` 子进程连同其进程树一并终止，未执行的工具会被跳过（会话历史保持有效，可直接开启下一个任务）。
 
+**对话内直接显示图片**：当任务在工作区中生成或修改图片文件（PNG/JPG/JPEG/WebP/GIF/SVG/BMP）时，回复会以 markdown 内嵌引用把图片直接显示在对话气泡里，无需去文件管理器里找。图片通过主进程注册的 `hancode-img://` 协议按需读取：只服务当前打开工作区内的白名单格式文件（单张 ≤ 20MB），路径穿越、symlink 逃逸与越界访问一律拒绝；文件不存在或格式不支持时显示占位文字。历史对话恢复后旧消息里的图片引用同样生效。CLI 模式不内嵌（终端保持纯文本输出）。
+
 打开工作区时会自动加载该工作区保存的历史对话（见上文「历史对话」），输入框旁的 **新对话 / New Chat** 按钮可清空历史重新开始（任务运行中不可用）。
 
 **设置 / Settings** 齿轮按钮打开结构化设置（含 `vision` 视觉模型字段，Base URL / API Key 留空则沿用主配置，见上文多模态路由说明）；设置页底部有**编辑配置文件**按钮，用系统默认编辑器打开当前生效的 `hancode.config.json`（开发态为项目根目录的，打包后为 userData 目录的），适合快速修改表单未覆盖的字段。
@@ -339,6 +341,20 @@ python -m pip install -r skills/ppt-master/requirements.txt
 - 首次调用 `skill` 工具加载 ppt-master 时会自动检测 Python 与依赖是否就绪，缺失时会在回复里给出安装指引。
 - 设计确认（Strategist 阶段）当前默认走 ppt-master 自带的**聊天确认**流程（在对话里确认设计参数）；其浏览器确认页 / 实时预览（本地 5050 端口 Flask 服务）将在后续版本通过后台进程支持启用。
 - Windows 上 `python3` 命令常不存在，SKILL.md 里的 `python3 ...` 命令请改用 `python ...`。
+
+### 内置技能：huashu-design / slide-maker / office-academic-skill
+
+除 ppt-master 外，还内置了三个 vendored 的第三方 PPT/设计技能（均 MIT 协议，来源与版本见各自 `skill.json` 的 `notes`）：
+
+| 技能 | 定位 | 依赖 |
+|---|---|---|
+| `huashu-design` | 高保真设计：设计感幻灯片、网页、App 原型、动画、信息图、小红书图文；先出三个方向真稿供选，HTML deck 可导出**真文本框可编辑 PPTX** | Node（playwright/pptxgenjs/pdf-lib，首次使用在其目录 `npm install`）；Python 可选 |
+| `slide-maker` | 学术/数据向 deck：论文、代码、文档 → 原生图表、公式、演讲者备注、点击动画，交付前独立 critic 评审与数据回源核查 | Python（python-pptx/PyMuPDF/Pillow/matplotlib/numpy） |
+| `office-academic-skill` | 中文学术 Office 工作流：论文阅读报告（Word）、组会/开题/答辩 PPT、Office 文件检查 | 仅 Python 标准库 |
+
+- 通用 PPT 请求（「做PPT」等）仍路由到 ppt-master；这三个技能的触发词各自聚焦差异化场景（设计感/原型/信息图、论文转 deck/答辩/组会、阅读报告/学术 Office），模型按索引自选，也可在对话里点名 `用 slide-maker`。
+- `skill.json` 新增可选 `pythonProbe` 字段：声明该技能依赖检查要探针的模块列表（空数组 = 仅检查 Python 本体）；缺省保持旧探针行为（pptx/fitz/mammoth/PIL）。首次 `skill` 调用时的依赖检测按各技能自己的清单执行。
+- 升级方式：用上游仓库新版本替换 `skills/<名称>/` 目录并更新 `skill.json` 的 `version` 与 `notes` 中的 commit hash。
 
 ### 新增技能
 

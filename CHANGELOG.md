@@ -9,6 +9,30 @@
 
 ### 新增
 
+- **内置三个第三方 PPT/设计技能（vendored, MIT）**：`skills/` 下新增
+  `huashu-design`（HTML 原生高保真设计：设计感幻灯片/网页/App 原型/动画/信息图/
+  小红书图文，先出三方向真稿供选，导出真文本框可编辑 PPTX）、`slide-maker`
+  （学术/数据向 deck：原生图表+公式+演讲者备注+独立 critic 评审）、
+  `office-academic-skill`（中文学术 Office 工作流：论文阅读报告/组会开题答辩
+  PPT/Office 质检，纯标准库）。通用 PPT 触发词仍路由 ppt-master，三者触发词
+  聚焦各自差异化场景。配套机制：`skill.json` 新增可选 `pythonProbe` 字段声明
+  各技能的 Python 依赖探针（空数组 = 仅检查解释器；缺省回落旧 ppt-master
+  探针），首次 `skill` 调用时的依赖检测按技能自身清单执行；上游来源与 commit
+  记录在各 `skill.json` 的 `notes`，便于升级比对。
+- **Desktop 对话内直接显示生成的图片**：任务生成/修改图片文件（PNG/JPG/JPEG/
+  WebP/GIF/SVG/BMP）时，回复以 markdown 内嵌引用（`![描述](workspace相对路径)`）
+  把图片直接渲染进对话气泡，不用再去文件管理器里找。实现分两层：
+  - 模型层：Desktop 的 system prompt 新增 `ui.inlineImages` 规则，指示模型产出
+    图片后以内嵌 markdown 引用收尾（相对路径、不贴 base64）；CLI 不传该选项，
+    终端输出保持纯文本。
+  - 渲染层：Electron 主进程注册 `hancode-img://` 自定义协议（standard+secure），
+    `![描述](路径)` 中的本地路径被改写为协议 URL 按需读取。安全上只服务当前
+    打开工作区内、白名单扩展名、单张 ≤ 20MB 的文件；realpath+包含校验拒绝路径
+    穿越、symlink 逃逸、越界与非绝对路径；无法解析/文件缺失/格式不支持时显示
+    占位文字而非碎图标；`javascript:` 等危险 URL 仍被 react-markdown 默认
+    sanitizer 清除。历史对话恢复后旧消息的图片引用同样生效；远程（http/https）
+    图片直接透传。新增 `test/prompt.test.ts`、`test/desktopImageSrc.test.ts`、
+    `test/imageProtocol.test.ts` 覆盖上述分支。
 - **视觉模型独立路由（`vision` 配置）**：主模型不支持图片输入时（如方舟 coding
   套餐的 `glm-latest`），可在 `hancode.config.json` 的 `vision` 段配置一套独立的
   视觉模型 API（`model` 必填，`baseURL`/`apiKey` 缺省回落主配置）——请求会话含
