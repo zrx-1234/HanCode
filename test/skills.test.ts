@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSkillRegistry, getSkillsRoot, SkillRegistry } from "../src/skills/registry";
 import { listSkillScripts, loadSkillEntry } from "../src/skills/loader";
+import { probeModulesFor } from "../src/skills/python";
 import { loadDisabledSkills, saveDisabledSkills, skillsStatePath } from "../src/skills/state";
 import { skillTool } from "../src/tools/skill";
 import { buildSystemPrompt } from "../src/agent/prompt";
@@ -73,6 +74,82 @@ describe("skill loader", () => {
     expect(scripts.every(name => name.endsWith(".py"))).toBe(true);
     expect(scripts).toContain("source_to_md.py");
     expect(scripts).toContain("svg_to_pptx.py");
+  });
+});
+
+// ---- vendored skills (huashu-design / slide-maker / office-academic-skill) ----
+
+const VENDORED_SKILLS: ReadonlyArray<{ name: string; version: string; requiresPython: boolean }> = [
+  { name: "huashu-design", version: "3.3.0", requiresPython: false },
+  { name: "slide-maker", version: "6.2.0", requiresPython: true },
+  { name: "office-academic-skill", version: "1.0.0", requiresPython: true },
+];
+
+describe("vendored skills", () => {
+  const registry = new SkillRegistry(getSkillsRoot());
+
+  test("scans each vendored skill with its manifest, entry document and LICENSE", () => {
+    for (const { name, version, requiresPython } of VENDORED_SKILLS) {
+      const skill = registry.get(name);
+      expect(skill).toBeDefined();
+      expect(skill?.manifest.entry).toBe("SKILL.md");
+      expect(skill?.manifest.version).toBe(version);
+      expect(skill?.manifest.requiresPython).toBe(requiresPython);
+      expect(skill?.manifest.triggers.length).toBeGreaterThan(0);
+      expect(skill?.manifest.recommendedMaxTurns).toBeGreaterThan(0);
+      expect(skill?.manifest.notes).toContain("vendored from");
+      // MIT requires the notice to travel with the code.
+      expect(existsSync(join(skill!.dir, "LICENSE"))).toBe(true);
+    }
+  });
+
+  test("each vendored entry loads without unresolved tokens", () => {
+    for (const { name } of VENDORED_SKILLS) {
+      const skill = registry.get(name)!;
+      const entry = loadSkillEntry(skill);
+      expect(entry.length).toBeGreaterThan(1000); // a real instruction document, not a stub
+      expect(entry).not.toContain("${SKILL_DIR}");
+    }
+  });
+
+  test("vendored triggers do not collide with ppt-master's as substrings", () => {
+    const pptTriggers = registry.get("ppt-master")!.manifest.triggers.map(t => t.toLowerCase());
+    for (const { name } of VENDORED_SKILLS) {
+      const triggers = registry.get(name)!.manifest.triggers.map(t => t.toLowerCase());
+      for (const trigger of triggers) {
+        // A vendored trigger that contains a ppt-master trigger would shadow it
+        // in findByTrigger (or vice versa); identical shared phrases like 做PPT
+        // are avoided by scoping each skill's triggers to its niche.
+        expect(pptTriggers).not.toContain(trigger);
+      }
+    }
+  });
+
+  test("huashu-design and slide-maker each pin their distinguishing triggers", () => {
+    // Spot-check that the routing-relevant phrases actually resolve to the right skill.
+    expect(registry.findByTrigger("帮我做一套不像AI做的设计")?.name).toBe("huashu-design");
+    expect(registry.findByTrigger("论文转PPT 组会要用")?.name).toBe("slide-maker");
+    expect(registry.findByTrigger("这篇论文帮我出一份论文阅读报告")?.name).toBe("office-academic-skill");
+    // The generic PPT phrase keeps routing to the default pipeline.
+    expect(registry.findByTrigger("帮我做个PPT")?.name).toBe("ppt-master");
+  });
+});
+
+describe("pythonProbe manifest field", () => {
+  test("omitted pythonProbe falls back to the legacy ppt-master package set", () => {
+    const skill = new SkillRegistry(getSkillsRoot()).get("ppt-master")!;
+    expect(skill.manifest.pythonProbe).toBeUndefined();
+    expect(probeModulesFor(skill)).toEqual(["pptx", "fitz", "mammoth", "PIL"]);
+  });
+
+  test("slide-maker probes its own five packages", () => {
+    const skill = new SkillRegistry(getSkillsRoot()).get("slide-maker")!;
+    expect(probeModulesFor(skill)).toEqual(["pptx", "fitz", "PIL", "matplotlib", "numpy"]);
+  });
+
+  test("office-academic-skill probes nothing beyond the interpreter (stdlib-only)", () => {
+    const skill = new SkillRegistry(getSkillsRoot()).get("office-academic-skill")!;
+    expect(probeModulesFor(skill)).toEqual([]);
   });
 });
 

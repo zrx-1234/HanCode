@@ -37,6 +37,9 @@ function validateManifest(value: unknown): SkillManifest {
     entry: m.entry,
     requiresPython: typeof m.requiresPython === "boolean" ? m.requiresPython : undefined,
     requirements: typeof m.requirements === "string" ? m.requirements : undefined,
+    pythonProbe: Array.isArray(m.pythonProbe) && m.pythonProbe.every(t => typeof t === "string")
+      ? (m.pythonProbe as string[])
+      : undefined,
     recommendedMaxTurns: typeof m.recommendedMaxTurns === "number" ? m.recommendedMaxTurns : undefined,
     notes: typeof m.notes === "string" ? m.notes : undefined,
   };

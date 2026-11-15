@@ -24,6 +24,18 @@ export function detectPython(): string | undefined {
   return undefined;
 }
 
+/** Legacy probe used when a manifest declares no `pythonProbe`: the ppt-master pipeline's packages. */
+const DEFAULT_PROBE = ["pptx", "fitz", "mammoth", "PIL"];
+
+/**
+ * Modules a skill's dependency check should probe:
+ * - manifest `pythonProbe` present (even empty) → used as-is (empty = stdlib-only skill)
+ * - otherwise → the legacy ppt-master probe, so existing manifests keep their behavior
+ */
+export function probeModulesFor(skill: SkillRecord): string[] {
+  return skill.manifest.pythonProbe ?? DEFAULT_PROBE;
+}
+
 /**
  * Checks whether the skill's Python dependencies look installed by probing a
  * representative subset. Never throws - returns a human-readable message the
@@ -38,8 +50,11 @@ export function checkSkillDeps(skill: SkillRecord, executable?: string): PythonC
       message: "Python not found. Install Python 3 and ensure 'python3' (or 'python' on Windows) is on PATH.",
     };
   }
-  // Probe core packages the ppt-master pipeline depends on (python-pptx, PyMuPDF, mammoth, Pillow).
-  const probe = spawnSync(python, ["-c", "import pptx, fitz, mammoth, PIL"], { stdio: "pipe", shell: SHELL });
+  const modules = probeModulesFor(skill);
+  if (modules.length === 0) {
+    return { available: true, executable: python, message: `Python ready (${python}); this skill needs no third-party packages.` };
+  }
+  const probe = spawnSync(python, ["-c", `import ${modules.join(", ")}`], { stdio: "pipe", shell: SHELL });
   if (probe.status !== 0) {
     const reqPath = skill.manifest.requirements
       ? join(skill.dir, skill.manifest.requirements).replace(/\\/g, "/")

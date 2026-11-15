@@ -1,0 +1,26 @@
+{
+  "$schema": "./skill.schema.json",
+  "name": "huashu-design",
+  "description": "花叔Design——HTML 原生高保真设计:幻灯片/PPT、网页、App 原型、动画、信息图、小红书图文。先出三个方向真稿供选,选定后交付;HTML deck 可导出为真文本框可编辑 PPTX/PDF。审美导向,适合要『不像 AI 做的』成品。",
+  "version": "3.3.0",
+  "triggers": [
+    "设计感",
+    "不像AI做的",
+    "高保真设计",
+    "做设计",
+    "设计风格",
+    "做原型",
+    "UI mockup",
+    "信息图",
+    "小红书图文",
+    "网页设计",
+    "发布动画",
+    "导出MP4",
+    "huashu-design",
+    "花叔"
+  ],
+  "entry": "SKILL.md",
+  "requiresPython": false,
+  "recommendedMaxTurns": 120,
+  "notes": "vendored from github.com/alchaincyf/huashu-design @ e8d1148 (2026-11-10), MIT。SKILL.md 中的 $HD 指本 skill 根目录,等价于 ${SKILL_DIR};其内命令如 python3 不可用改 python。核心链路本地零 key;Node 依赖(playwright/pptxgenjs/pdf-lib)需在本 skill 目录 npm install 后才能跑导出脚本,云能力(scripts/cloud/)需自己的 key 并显式确认。PPT 场景与 ppt-master 的取舍:ppt-master 走 SVG→原生 PPTX 管线且无 Node 依赖;本 skill 走 HTML→PPTX 转换,设计感与风格库更强,但依赖 Node。"
+}

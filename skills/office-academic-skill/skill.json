@@ -1,0 +1,23 @@
+{
+  "$schema": "./skill.schema.json",
+  "name": "office-academic-skill",
+  "description": "中文学术 Office 工作流:论文阅读报告(Word)、组会/开题/答辩 PPT、DOCX/PPTX 检查与模板匹配、演讲者备注、排版质检。中文优先,保留英文标题/公式/变量名/命令/参考文献原样。",
+  "version": "1.0.0",
+  "triggers": [
+    "论文阅读报告",
+    "读论文写报告",
+    "论文汇报",
+    "组会汇报",
+    "开题报告PPT",
+    "检查PPTX",
+    "检查DOCX",
+    "academic word report",
+    "paper reading report",
+    "office-academic-skill"
+  ],
+  "entry": "SKILL.md",
+  "requiresPython": true,
+  "pythonProbe": [],
+  "recommendedMaxTurns": 80,
+  "notes": "vendored from github.com/zLanqing/codex-claude-academic-skills (office-academic-skill 子目录) @ 7ed6377 (2026-11), MIT(上游仓库根 LICENSE 已拷贝至本目录)。Python 仅用标准库,无第三方依赖;scripts 位于 references/office-docx/ooxml/scripts/,SKILL.md 中路径相对本 skill 根目录。上游同仓库的 research-writing-skill(论文写作)与 scientific-toolkit-skill(科学计算)未随装;SKILL.md 提到它们仅作范围指引,缺失不影响本技能。"
+}

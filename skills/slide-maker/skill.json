@@ -1,0 +1,27 @@
+{
+  "$schema": "./skill.schema.json",
+  "name": "slide-maker",
+  "description": "学术/数据向可编辑 PPTX 生成:论文、代码、文档、数据→原生图表、公式、演讲者备注、点击动画的 .pptx,交付前含独立 critic 评审与关键数据回源核查。中英双语,适合组会、答辩、汇报。",
+  "version": "6.2.0",
+  "triggers": [
+    "论文转PPT",
+    "论文做PPT",
+    "学术PPT",
+    "答辩PPT",
+    "组会PPT",
+    "开题PPT",
+    "文献汇报",
+    "thesis defense",
+    "research talk",
+    "lab meeting slides",
+    "make a deck from this paper",
+    "slides from this paper",
+    "slide-maker"
+  ],
+  "entry": "SKILL.md",
+  "requiresPython": true,
+  "requirements": "requirements.txt",
+  "pythonProbe": ["pptx", "fitz", "PIL", "matplotlib", "numpy"],
+  "recommendedMaxTurns": 120,
+  "notes": "vendored from github.com/addsumtech/slides_maker @ a9e2d32 (2026-11), MIT(技能目录内 LICENSE)。依赖 python-pptx/PyMuPDF/Pillow/matplotlib/numpy(requirements.txt);SKILL.md 中 scripts/、references/ 为相对本 skill 根目录的路径,等价于 ${SKILL_DIR}/ 前缀。Chrome/Chromium 与 LibreOffice 为可选系统能力,缺失时对应功能降级。学术场景与 ppt-master 的取舍:两者都产出原生可编辑 PPTX;本 skill 面向论文/数据密集型 deck(原生图表+公式+评审管线),ppt-master 面向通用文档转换(多角色+SVG 管线)。"
+}

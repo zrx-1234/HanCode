@@ -11,6 +11,12 @@ export type SkillManifest = {
   requiresPython?: boolean;
   /** requirements file (relative to the skill dir) used in dependency hints. */
   requirements?: string;
+  /**
+   * Top-level modules probed by the dependency check (see skills/python.ts).
+   * Empty array = only the interpreter is checked (stdlib-only skill).
+   * Omitted = the legacy ppt-master probe (pptx, fitz, mammoth, PIL).
+   */
+  pythonProbe?: string[];
   /** Suggested minimum maxTurns for the skill's workflow. */
   recommendedMaxTurns?: number;
   /** Free-form notes shown to the model alongside the entry. */
