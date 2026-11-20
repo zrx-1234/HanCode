@@ -9,6 +9,17 @@
 
 ### 新增
 
+- **内置技能 `paperbanana`（论文配图生成）**：输入论文方法章节文字与图注，多智能体
+  流水线（规划→风格化→可视化→评审迭代）产出出版级学术示意图与统计图。与 vendored
+  技能不同，本技能目录只含 HanCode 调用指令与**本地网关脚本**，
+  **引擎从 PyPI 安装**（`paperbanana`，llmsresearch MIT 社区实现；学术原作为 dwzhu-pku
+  的 ICML 2026 Spotlight 论文，Apache-2.0）。依赖检测通过既有 `pythonProbe` 机制探针
+  引擎包并给出安装指引。API 接入走技能自带的 `ark_gateway.py`（纯标准库，
+  127.0.0.1:8123）：把 `/chat/*` 与 `/images/*` 按路径分流到用户配置的两个 OpenAI
+  兼容上游并各注各的 key，同时把 URL 形式的图像响应归一成 `b64_json`——「聊天与
+  图像分属不同端点/不同 key」的平台（火山方舟双端点实测通过）也能一套配置跑通，
+  key 收在网关侧不进命令行审计日志。产出配图在对话中内嵌展示。触发词聚焦
+  「论文配图/学术配图」等差异化场景，与 ppt-master（整套 deck）分工互补。
 - **内置三个第三方 PPT/设计技能（vendored, MIT）**：`skills/` 下新增
   `huashu-design`（HTML 原生高保真设计：设计感幻灯片/网页/App 原型/动画/信息图/
   小红书图文，先出三方向真稿供选，导出真文本框可编辑 PPTX）、`slide-maker`

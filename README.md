@@ -351,10 +351,21 @@ python -m pip install -r skills/ppt-master/requirements.txt
 | `huashu-design` | 高保真设计：设计感幻灯片、网页、App 原型、动画、信息图、小红书图文；先出三个方向真稿供选，HTML deck 可导出**真文本框可编辑 PPTX** | Node（playwright/pptxgenjs/pdf-lib，首次使用在其目录 `npm install`）；Python 可选 |
 | `slide-maker` | 学术/数据向 deck：论文、代码、文档 → 原生图表、公式、演讲者备注、点击动画，交付前独立 critic 评审与数据回源核查 | Python（python-pptx/PyMuPDF/Pillow/matplotlib/numpy） |
 | `office-academic-skill` | 中文学术 Office 工作流：论文阅读报告（Word）、组会/开题/答辩 PPT、Office 文件检查 | 仅 Python 标准库 |
+| `paperbanana` | 论文配图生成：方法章节文字 + 图注 → 出版级学术示意图/统计图（多智能体流水线） | 引擎来自 PyPI（`pip install -r skills/paperbanana/requirements.txt`）；OpenAI 兼容端点 |
 
 - 通用 PPT 请求（「做PPT」等）仍路由到 ppt-master；这三个技能的触发词各自聚焦差异化场景（设计感/原型/信息图、论文转 deck/答辩/组会、阅读报告/学术 Office），模型按索引自选，也可在对话里点名 `用 slide-maker`。
 - `skill.json` 新增可选 `pythonProbe` 字段：声明该技能依赖检查要探针的模块列表（空数组 = 仅检查 Python 本体）；缺省保持旧探针行为（pptx/fitz/mammoth/PIL）。首次 `skill` 调用时的依赖检测按各技能自己的清单执行。
 - 升级方式：用上游仓库新版本替换 `skills/<名称>/` 目录并更新 `skill.json` 的 `version` 与 `notes` 中的 commit hash。
+
+### 内置技能：paperbanana（论文配图）
+
+基于 [PaperBanana](https://github.com/dwzhu-pku/PaperBanana)（ICML 2026 Spotlight 的学术配图生成研究，引擎用 [llmsresearch/paperbanana](https://github.com/llmsresearch/paperbanana) 的 PyPI 实现）——输入论文方法章节文字与图注，多智能体流水线（规划→风格化→可视化→评审迭代）产出出版级学术示意图；有数据时也可生成统计图。技能目录只含调用指令，**引擎从 PyPI 安装**：
+
+```bash
+python -m pip install -r skills/paperbanana/requirements.txt
+```
+
+需要 **OpenAI 兼容多模态端点**（VLM + 图像生成两类能力；可以是同一端点，也可以是分开的两个端点）。接入通过技能自带的**本地网关** `ark_gateway.py`（纯标准库）：聊天与图像按路径分流到用户配置的 `gateway.json` 里的两个上游、各注各的 key，并把 URL 形式的图像响应自动归一成 base64——所以「聊天和图像分属不同端点/不同 key」的平台（如火山方舟 coding 与 v3 双端点）也能一套配置跑通，且 key 不进命令行审计日志。生成的配图会在对话中内嵌展示（配合前述内嵌图片功能）。注意：`image` 模型必须支持文生图，仅有视觉理解的模型会在出图阶段失败；该技能面向「单张论文配图」，做整套演示文稿仍走 ppt-master / slide-maker。
 
 ### 新增技能
 
