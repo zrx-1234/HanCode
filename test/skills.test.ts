@@ -85,6 +85,11 @@ const VENDORED_SKILLS: ReadonlyArray<{ name: string; version: string; requiresPy
   { name: "office-academic-skill", version: "1.0.0", requiresPython: true },
 ];
 
+/** paperbanana is a thin CLI wrapper: skill.json + SKILL.md + requirements.txt, no vendored code. */
+const WRAPPER_SKILLS: ReadonlyArray<{ name: string; version: string; requiresPython: boolean }> = [
+  { name: "paperbanana", version: "1.0.0", requiresPython: true },
+];
+
 describe("vendored skills", () => {
   const registry = new SkillRegistry(getSkillsRoot());
 
@@ -103,8 +108,22 @@ describe("vendored skills", () => {
     }
   });
 
+  test("scans the wrapper skill (engine lives on PyPI, no vendored code or LICENSE)", () => {
+    for (const { name, version, requiresPython } of WRAPPER_SKILLS) {
+      const skill = registry.get(name);
+      expect(skill).toBeDefined();
+      expect(skill?.manifest.entry).toBe("SKILL.md");
+      expect(skill?.manifest.version).toBe(version);
+      expect(skill?.manifest.requiresPython).toBe(requiresPython);
+      expect(skill?.manifest.triggers.length).toBeGreaterThan(0);
+      expect(skill?.manifest.recommendedMaxTurns).toBeGreaterThan(0);
+      expect(existsSync(join(skill!.dir, "requirements.txt"))).toBe(true); // pip install hint target
+      expect(existsSync(join(skill!.dir, "LICENSE"))).toBe(false); // no vendored upstream code
+    }
+  });
+
   test("each vendored entry loads without unresolved tokens", () => {
-    for (const { name } of VENDORED_SKILLS) {
+    for (const { name } of [...VENDORED_SKILLS, ...WRAPPER_SKILLS]) {
       const skill = registry.get(name)!;
       const entry = loadSkillEntry(skill);
       expect(entry.length).toBeGreaterThan(1000); // a real instruction document, not a stub
@@ -114,7 +133,7 @@ describe("vendored skills", () => {
 
   test("vendored triggers do not collide with ppt-master's as substrings", () => {
     const pptTriggers = registry.get("ppt-master")!.manifest.triggers.map(t => t.toLowerCase());
-    for (const { name } of VENDORED_SKILLS) {
+    for (const { name } of [...VENDORED_SKILLS, ...WRAPPER_SKILLS]) {
       const triggers = registry.get(name)!.manifest.triggers.map(t => t.toLowerCase());
       for (const trigger of triggers) {
         // A vendored trigger that contains a ppt-master trigger would shadow it
@@ -130,6 +149,7 @@ describe("vendored skills", () => {
     expect(registry.findByTrigger("帮我做一套不像AI做的设计")?.name).toBe("huashu-design");
     expect(registry.findByTrigger("论文转PPT 组会要用")?.name).toBe("slide-maker");
     expect(registry.findByTrigger("这篇论文帮我出一份论文阅读报告")?.name).toBe("office-academic-skill");
+    expect(registry.findByTrigger("帮我画论文配图")?.name).toBe("paperbanana");
     // The generic PPT phrase keeps routing to the default pipeline.
     expect(registry.findByTrigger("帮我做个PPT")?.name).toBe("ppt-master");
   });
@@ -150,6 +170,11 @@ describe("pythonProbe manifest field", () => {
   test("office-academic-skill probes nothing beyond the interpreter (stdlib-only)", () => {
     const skill = new SkillRegistry(getSkillsRoot()).get("office-academic-skill")!;
     expect(probeModulesFor(skill)).toEqual([]);
+  });
+
+  test("paperbanana probes the PyPI engine package itself", () => {
+    const skill = new SkillRegistry(getSkillsRoot()).get("paperbanana")!;
+    expect(probeModulesFor(skill)).toEqual(["paperbanana"]);
   });
 });
 

@@ -1,0 +1,4 @@
+# Engine installed from PyPI (llmsresearch/paperbanana, MIT).
+# The skill directory itself ships no Python code — this file exists so the
+# skill tool's dependency check can probe and hint the right install command.
+paperbanana>=0.3.0

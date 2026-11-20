@@ -1,0 +1,20 @@
+{
+  "$schema": "./skill.schema.json",
+  "name": "paperbanana",
+  "description": "论文配图生成:输入论文方法章节文字与图注,多智能体流水线(规划→风格化→可视化→评审迭代)产出出版级学术示意图与统计图(PNG/SVG)。OpenAI 兼容端点驱动,适合给论文补单张配图而非做整套 deck。",
+  "version": "1.0.0",
+  "triggers": [
+    "论文配图",
+    "学术配图",
+    "画论文图",
+    "画方法示意图",
+    "generate diagram",
+    "paperbanana"
+  ],
+  "entry": "SKILL.md",
+  "requiresPython": true,
+  "requirements": "requirements.txt",
+  "pythonProbe": ["paperbanana"],
+  "recommendedMaxTurns": 60,
+  "notes": "engine = PyPI 包 paperbanana(0.3.0,llmsresearch MIT 社区实现,非 Google 官方;学术原作 dwzhu-pku/PaperBanana 为 Apache-2.0 且 Google 持专利限制第三方商用,科研使用不受影响)。本技能目录不含引擎代码,只放调用指令与本地网关;引擎安装命令:python -m pip install -r ${SKILL_DIR}/requirements.txt。API 走技能自带的本地网关 ark_gateway.py(127.0.0.1:8123,按路径把 /chat/* 与 /images/* 分流到用户配置的两个 OpenAI 兼容上游并各注各的 key,同时把 URL 形式的图像响应归一成 b64_json;纯标准库无第三方依赖):网关连接信息存 .hancode/paperbanana/gateway.json(chat_base_url/chat_api_key/image_base_url/image_api_key),paperbanana 的 .env 指向 http://127.0.0.1:8123(VLM_PROVIDER=openai/VLM_MODEL/IMAGE_PROVIDER=openai_imagen/IMAGE_MODEL;注意 image provider 注册名是 openai_imagen 而非 openai)。image 模型必须支持图像生成(仅 VLM 不够,Visualizer 阶段会失败)。与 ppt-master/slide-maker 分工:本技能做单张论文配图/统计图,不做整套演示文稿。"
+}
