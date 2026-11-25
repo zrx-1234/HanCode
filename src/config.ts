@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_COMPACTION_THRESHOLD_TOKENS } from "./agent/compaction";
@@ -163,6 +164,27 @@ export function getConfigPath(): string {
 export function getConfigDir(): string {
   if (process.env.HANCODE_CONFIG_DIR) return resolve(process.env.HANCODE_CONFIG_DIR);
   return resolve(dirname(fileURLToPath(import.meta.url)), "..");
+}
+
+/**
+ * User-level data directory, independent of any workspace: general-chat
+ * conversation history, audit log, trash quarantine, and the global rules file
+ * live here. Prefer an explicit HANCODE_DATA_DIR; the packaged desktop app
+ * reuses HANCODE_CONFIG_DIR (Electron userData); otherwise fall back to the OS
+ * data directory.
+ */
+export function getDataDir(): string {
+  if (process.env.HANCODE_DATA_DIR) return resolve(process.env.HANCODE_DATA_DIR);
+  if (process.env.HANCODE_CONFIG_DIR) return resolve(process.env.HANCODE_CONFIG_DIR);
+  const home = homedir();
+  if (platform() === "win32") return resolve(process.env.APPDATA || join(home, "AppData", "Roaming"), "hancode");
+  if (platform() === "darwin") return join(home, "Library", "Application Support", "hancode");
+  return resolve(process.env.XDG_DATA_HOME || join(home, ".local", "share"), "hancode");
+}
+
+/** Path of the global rules file (user-maintained; HanCode never writes it). */
+export function getRulesPath(): string {
+  return join(getDataDir(), "rules.md");
 }
 
 /** Validates a raw config object without writing it (used for profile files). */
