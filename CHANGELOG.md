@@ -9,6 +9,32 @@
 
 ### 新增
 
+- **一般对话模式（chat mode）**：不指定运行目录即可直接使用（CLI 启动时直接回车、
+  桌面端打开即用）。只读助手：读整机文件、联网检索、子 Agent、只读命令、持久记忆；
+  不能创建/修改/删除文件。会话记录与审计落在用户数据目录（`%APPDATA%\hancode\`，
+  可用 `HANCODE_DATA_DIR` 覆盖）。CLI 用 `/workspace <路径>`、桌面端用顶栏「绑定
+  运行目录」按钮在中途选定目录：当前对话写入目标目录 `.hancode/conversation.jsonl`
+  元数据后会话无缝升级为工作区模式。
+- **全局规则文件 `rules.md`**：用户手动维护的 deny 清单（`[deny_read]` /
+  `[deny_write]` / `[deny_command]`，支持路径前缀与 glob），HanCode 永远只读不写
+  （代码层面硬性保护，规则文件与 `hancode.config.json` 任何工具都改不了）。首次
+  运行播种带注释示例，规则在下一任务生效。读取（文件工具与只读命令）受限其中；
+  写入额外限制在工作区内。
+- **读取放宽到整机**：`read_file` / `list_files` / `search_text` 及只读命令白名单
+  （`cat` / `ls` / `rg` / `tasklist` / `ps` 等）可读工作区外文件（受 `deny_read`
+  约束）；白名单带防钻空子标记（`find -delete/-exec`、`sed -i`、`tar -x` 立即
+  降级，`awk`/`python`/`node` 等解释器永不入白名单）。
+- **回收站删除（`delete_file` 工具）**：删除统一移入系统回收站（Windows 回收站 /
+  macOS 废纸篓 / Linux `gio trash`），系统机制不可用时移入自管隔离区
+  `<数据目录>/trash/`（`.meta.json` 记录原路径可恢复）。原生删除命令
+  （`rm`/`del`/`erase`/`rd`/`rmdir`）一律拒绝并引导使用 `delete_file`。
+- **命令「爆炸半径」四档分类**：`read`/`test` 自动执行；`write`（工作区写/构建/
+  全局包**安装**）super 模式自动批准；`system`（注册表、磁盘、服务、关机、全局
+  配置、包**卸载**、`git reset --hard` 等整机/不可逆操作）与 `unknown`（无法归类）
+  **任何模式都强制确认**——super 模式不再自动放行未知命令。
+- **数据主目录 `getDataDir()`**：一般对话会话、审计回落、回收站隔离区、全局规则
+  文件的统一落点；持久记忆不迁移（仍随配置目录，开发态 CLI 与安装版天然分离）。
+
 - **内置技能 `paperbanana`（论文配图生成）**：输入论文方法章节文字与图注，多智能体
   流水线（规划→风格化→可视化→评审迭代）产出出版级学术示意图与统计图。与 vendored
   技能不同，本技能目录只含 HanCode 调用指令与**本地网关脚本**，

@@ -4,20 +4,24 @@ HanCode 是一个 Coding Agent，使用 Bun + TypeScript + Anthropic Claude API 
 
 ## 功能
 
-当前内置 10 个工具：
+当前内置 14 个工具：
 
 | 工具 | 作用 |
 |---|---|
-| `read_file` | 读取 workspace 内文本文件；图片（PNG/JPEG/WebP/GIF）以 image 内容块返回，模型可直接「看见」 |
-| `list_files` | 使用 glob 风格模式查找文件 |
-| `search_text` | 使用正则搜索代码文本 |
-| `edit_file` | 对已读取文件执行一次精确替换 |
-| `write_file` | 创建或覆盖文件 |
+| `read_file` | 读取文本文件，**读取范围是整机**（相对路径基于 workspace，绝对路径可指向任意位置，全局规则除外）；图片（PNG/JPEG/WebP/GIF）以 image 内容块返回，模型可直接「看见」 |
+| `list_files` | 使用 glob 风格模式查找文件，读取范围整机（全局规则除外） |
+| `search_text` | 使用正则搜索代码文本，读取范围整机（全局规则除外） |
+| `edit_file` | 对已读取的 workspace 文件执行一次精确替换 |
+| `write_file` | 创建或覆盖 workspace 内文件 |
+| `delete_file` | 将 workspace 内文件/目录**移入回收站**（可恢复删除） |
 | `run_command` | 使用 argv 风格运行受策略限制的测试、git、构建命令 |
 | `bash` | 运行 Bash 命令字符串；安全命令自动执行，危险/未知命令需确认 |
 | `web_search` | 联网检索公开网页，返回标题、URL 和摘要；需要启用 web 并配置搜索 API Key |
 | `web_fetch` | 抓取公开 HTTP/HTTPS URL 并提取可读文本；图片 URL 以 image 内容块返回；不支持认证、Cookie 或 JavaScript 渲染 |
 | `screenshot` | 截取整个屏幕（含多显示器虚拟屏幕）作为 image 内容块；safe/normal 模式需用户确认，super 自动放行；仅 Windows |
+| `agent` | 并发派发独立子任务给子 Agent |
+| `skill` | 加载内置技能的完整指令 |
+| `memory` | 查看/新增/删除跨任务的持久记忆 |
 
 ## 使用场景
 
@@ -220,7 +224,7 @@ HanCode 后续的文件读写、搜索、编辑和命令执行都会固定在这
 
 **上下文压缩**：当会话上下文超过阈值（按最近一次 API 响应的 token 用量估算）时，HanCode 会自动把较早的对话让模型摘要成一条「已压缩上下文」消息，替换原历史。压缩只发生在完整的对话边界上，tool_use/tool_result 配对和上下文合法性不受影响；压缩后界面/终端会显示一条分隔提示。阈值通过 `hancode.config.json` 的 `compactionThresholdTokens` 配置（默认 `100000`，设为 `0` 关闭自动压缩）。
 
-**持久记忆（自我进化·第一期）**：HanCode 拥有跨任务、跨会话的持久记忆——配置目录下的 `memory/MEMORY.md`（CLI 为项目根，Desktop 安装版为 `%APPDATA%\HanCode\`）。三个机制构成学习闭环：
+**持久记忆（自我进化·第一期）**：HanCode 拥有跨任务、跨会话的持久记忆——配置目录下的 `memory/MEMORY.md`（CLI 为项目根，Desktop 安装版为 `%APPDATA%\hancode\`，两者互不干扰）。一般对话模式与工作区模式共用同一份记忆。三个机制构成学习闭环：
 
 1. **注入**：每个任务开始时，当前记忆以冻结快照注入 system prompt（`<memory-context>` 围栏）；任务中途的记忆写入只落盘，下一次任务才生效——保证运行中上下文稳定。
 2. **显式记忆**：运行中的 agent 可通过 `memory` 工具（list / add / remove）响应用户的「记住这个 / 忘掉那个」指令；写操作走确认流程。
@@ -297,7 +301,7 @@ bun run desktop:dist
 
 - `resources/sidecar/hancode-sidecar.exe` — 独立 Agent 进程；
 - `resources/skills/` — 全部内置技能；
-- `resources/hancode.config.example.json` — 首次启动时自动复制到 `%APPDATA%\HanCode\hancode.config.json`，用户在该文件中填入 API Key、模型和 Base URL 即可（也可通过 `HANCODE_CONFIG_DIR` / `HANCODE_SKILLS_DIR` 环境变量覆盖配置与技能目录）。
+- `resources/hancode.config.example.json` — 首次启动时自动复制到 `%APPDATA%\hancode\hancode.config.json`，用户在该文件中填入 API Key、模型和 Base URL 即可（也可通过 `HANCODE_CONFIG_DIR` / `HANCODE_SKILLS_DIR` 环境变量覆盖配置与技能目录）。
 
 
 ## 架构
@@ -371,26 +375,62 @@ python -m pip install -r skills/paperbanana/requirements.txt
 
 在 `skills/` 下建一个目录，放入 `skill.json`（字段：`name`、`description`、`triggers`、`entry`、`requiresPython`、`requirements`、`recommendedMaxTurns`、`notes`）和入口指令文档（如 `SKILL.md`）。HanCode 启动时自动扫描注册，无需改代码。
 
+## 运行模式
+
+HanCode 有两种运行模式：
+
+- **一般对话模式（chat）**：不指定运行目录即可直接使用（CLI 启动时直接回车 / 桌面端打开即用）。此时是只读助手：可**读整机文件**（全局规则除外）、联网检索、使用子 Agent、查询系统信息（只读命令）与持久记忆；**不能创建/修改/删除文件**，写类命令一律拒绝。会话记录保存在用户数据目录（Windows 为 `%APPDATA%\hancode\`）。
+- **工作区模式（workspace）**：指定运行目录后进入。**读取范围仍是整机**（全局规则除外），**写入（write_file / edit_file / delete_file / 写类命令）限制在工作区内**。
+- **中途绑定目录**：一般对话进行中可以随时选定运行目录，当前对话内容会同时写入目标目录的 `.hancode/conversation.jsonl` 元数据，会话无缝切换为工作区模式（CLI 输入 `/workspace <路径>`，桌面端点顶栏「绑定运行目录」按钮 📌）。
+
+## 全局规则文件
+
+用户级数据目录下的 `rules.md`（Windows 为 `%APPDATA%\hancode\rules.md`，可用环境变量 `HANCODE_DATA_DIR` 覆盖）是用户手写维护的全局规则，**HanCode 永远只读、绝不写入或修改**（代码层面硬性保护）。首次运行会播种一份带注释的示例。规则在下一个任务生效。三个小节：
+
+```markdown
+[deny_read]      # 禁止读取的路径（前缀或 glob；同时隐含禁止修改）
+- C:/Users/Me/.ssh
+- **/*.pem
+
+[deny_write]     # 禁止修改/删除的路径
+- C:/Windows
+
+[deny_command]   # 禁止执行的命令（按程序名）
+- reg
+```
+
+`rules.md` 与 `hancode.config.json` 本身受硬性保护，任何工具都无法修改。
+
+## 删除语义（回收站）
+
+HanCode 自身**从不硬删除文件**：删除统一走 `delete_file` 工具，把文件移入系统回收站（Windows 回收站 / macOS 废纸篓 / Linux `gio trash`）；系统机制不可用时移入自管隔离区 `<数据目录>/trash/`（附带 `.meta.json` 记录原路径，可手动恢复）。原生删除命令（`rm` / `del` / `erase` / `rd` / `rmdir`）一律拒绝并被引导使用 `delete_file`。
+
+已知边界：`git clean` / `git rm` / `git reset --hard` 这类 **git 内部删除**无法转为回收站，归类为 `system`（见下），任何权限模式下都强制确认。
+
 ## 安全边界
 
 HanCode 做了这些限制：
 
-- 启动时由用户输入 workspace 路径，之后固定在该目录。
-- 文件路径会 canonicalize，并拒绝路径穿越、UNC/network path、workspace 外路径。
+- 文件路径会 canonicalize，拒绝 UNC/network path；**读路径**只受全局规则 `deny_read` 约束（整机可读），**写路径**限制在工作区内且不得命中 `deny_write`。
+- 命令按「爆炸半径」四档分类（read / test / write / system / unknown）：
+  - `read`/`test`（读文件、读进程/系统信息、跑测试）→ 自动执行；
+  - `write`（工作区写/构建/装依赖，含全局包**安装**）→ 需确认，super 模式自动批准；
+  - `system`（影响整机的操作：注册表、磁盘、服务、关机、全局配置、包**卸载**、`git reset --hard` 等不可逆操作）→ **任何模式下都强制确认**；
+  - `unknown`（无法归类的命令）→ **任何模式下都强制确认**（不再在 super 下自动放行）。
+- 只读命令白名单（`cat`/`ls`/`rg`/`tasklist`/`ps` 等）的路径参数放宽到整机（受 `deny_read` 约束）；白名单带「防钻空子」标记：`find -delete/-exec`、`sed -i`、`tar -x` 等写形态立即降级；`awk`/`python`/`node` 等脚本解释器永不在白名单内。
 - Web 工具默认关闭；开启后仍只允许公开 HTTP/HTTPS 网页，拒绝 localhost、私有网段、URL 凭据和跨主机静默重定向。
 - `run_command` 不接受 shell 字符串，只接受 `command + args`，使用 `Bun.spawn([...], { cwd, shell: false })` 的 argv 风格执行。
 - `bash` 接受 Bash 命令字符串，并通过固定 Bash 可执行程序以 `--noprofile --norc -lc` 执行；Windows 下需要 Git Bash，或设置 `HANCODE_BASH`。
-- `bash` 会先解析/分类命令：明确安全的 read/test 命令可自动执行，修改 workspace、删除、安装依赖、未知或过于复杂的命令会交互确认。
-- `bash` 会拒绝明显绕过/外部风险模式，例如 download-and-execute、嵌套 shell wrapper、全局安装、workspace 外路径、系统路径、命令替换。
+- `bash` 会先解析/分类命令：明确安全的 read/test 命令可自动执行，修改 workspace、安装依赖、未知或过于复杂的命令会交互确认；download-and-execute、嵌套 shell wrapper、内联代码执行（`node -e` / `python -c` 等）、命令替换、UNC 路径会被直接拒绝。
 - 命令默认 30s 超时，最大 5min。
-- stdout/stderr 输出有长度限制，过大输出会保存到 `.hancode/command-output/`。
-- 命令写入 `.hancode/commands.jsonl` 审计日志。
-- 对未知或会修改 workspace 的命令进行交互确认；非 TTY 下默认拒绝。
+- stdout/stderr 输出有长度限制，过大输出会保存到 `.hancode/command-output/`（chat 模式下保存在数据目录）。
+- 命令写入 `.hancode/commands.jsonl` 审计日志（chat 模式下写入数据目录）。
+- 非 TTY 下确认默认拒绝。
 - `screenshot` 截取的是整个屏幕（包含其他应用窗口），隐私敏感：safe/normal 模式下每次都需用户确认，仅 super 模式自动放行；截图临时文件读取后立即删除。
 - 权限模式（Permission Mode）：支持 `safe` / `normal` / `super` 三档。
   - `safe`：所有命令都需确认；
   - `normal`：安全命令自动执行，危险/未知命令需确认（默认）；
-  - `super`：自动批准大部分命令，但 destructive 命令（如 `rm`、`git reset --hard`）永远需确认。
+  - `super`：自动批准 read 与工作区级 write（构建、装依赖）；**system 与 unknown 永远需要确认**。
 
 示例：
 
@@ -400,7 +440,7 @@ HanCode 做了这些限制：
 { "command": "npm install", "description": "install project dependencies" }
 ```
 
-目前没有真正的 OS/container sandbox。允许的命令仍可能修改 workspace 内文件。后续可以接 Docker、WSL 或其他 sandbox runner。
+目前没有真正的 OS/container sandbox。允许的命令仍可能修改 workspace 内文件（如测试/构建脚本本身是任意代码）。读命令白名单的整机放宽依赖静态分类，已用封闭白名单+禁用标记收紧，但不是 OS 级隔离。后续可以接 Docker、WSL 或其他 sandbox runner。
 
 ## 开发检查
 
