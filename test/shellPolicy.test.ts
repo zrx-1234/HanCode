@@ -22,12 +22,17 @@ describe("decideShellCommand", () => {
   test("confirms workspace-modifying commands", () => {
     expect(decideShellCommand("npm install", root).action).toBe("confirm");
     expect(decideShellCommand("bun add zod", root).action).toBe("confirm");
-    expect(decideShellCommand("rm file.txt", root).action).toBe("confirm");
-    expect(decideShellCommand("rm -r dir", root).action).toBe("confirm");
     expect(decideShellCommand("mkdir tmp", root).action).toBe("confirm");
     expect(decideShellCommand("mv a b", root).action).toBe("confirm");
     expect(decideShellCommand("prettier --write src/a.ts", root).action).toBe("confirm");
     expect(decideShellCommand("rg foo > results.txt", root).action).toBe("confirm");
+  });
+
+  test("refuses native delete verbs and points to delete_file", () => {
+    expect(decideShellCommand("rm file.txt", root).action).toBe("refuse");
+    expect(decideShellCommand("del file.txt", root).action).toBe("refuse");
+    expect(decideShellCommand("rmdir some-dir", root).action).toBe("refuse");
+    expect(decideShellCommand("rm -rf dir", root).action).toBe("refuse");
   });
 
   test("confirms unknown or too-complex commands", () => {

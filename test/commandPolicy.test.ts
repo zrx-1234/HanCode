@@ -14,7 +14,7 @@ describe("decideCommand", () => {
   });
 
   test("confirms workspace-modifying commands", () => {
-    expect(decideCommand("rm", ["file.txt"], root).action).toBe("confirm");
+    expect(decideCommand("mv", ["a", "b"], root).action).toBe("confirm");
     expect(decideCommand("git", ["checkout", "feature"], root).action).toBe("confirm");
     expect(decideCommand("npm", ["install"], root).action).toBe("confirm");
     expect(decideCommand("prettier", ["--write", "src/a.ts"], root).action).toBe("confirm");
@@ -22,6 +22,14 @@ describe("decideCommand", () => {
 
   test("refuses rm -rf", () => {
     expect(decideCommand("rm", ["-rf", "."], root).action).toBe("refuse");
+  });
+
+  test("refuses native delete verbs and points to delete_file", () => {
+    for (const exe of ["rm", "rmdir", "del", "erase", "rd"]) {
+      const decision = decideCommand(exe, ["some/path"], root);
+      expect(decision.action).toBe("refuse");
+      expect(decision.reason).toContain("delete_file");
+    }
   });
 
   test("refuses git push", () => {
@@ -58,9 +66,8 @@ describe("decideCommand", () => {
   });
 
   test("refuses paths outside the workspace including args after --", () => {
-    expect(decideCommand("rm", ["--", "../outside.txt"], root).action).toBe("refuse");
-    expect(decideCommand("rm", ["--", join(root, "inside.txt")], root).action).toBe("confirm");
     expect(decideCommand("git", ["checkout", "--", "../outside.txt"], root).action).toBe("refuse");
+    expect(decideCommand("git", ["checkout", "--", join(root, "inside.txt")], root).action).toBe("confirm");
   });
 
   test("adds destructive warnings", () => {

@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { assertInsideWorkspace, isInsideAnyRoot } from "./paths";
+import { isNativeDeleteVerb } from "./commandClassify";
 
 export type CommandClassification = "read" | "test" | "write" | "destructive" | "unknown";
 
@@ -43,6 +44,7 @@ export function decideCommand(command: string, args: string[], workspaceRoot: st
   const warning = getDestructiveWarning(exe, args);
 
   if (!command.trim()) return { action: "refuse", reason: "Command cannot be empty.", classification: "unknown" };
+  if (isNativeDeleteVerb(command)) return { action: "refuse", reason: "Native delete commands are disabled; use the delete_file tool to move files to the Recycle Bin.", classification: "destructive", warning };
   if (SHELLS.has(exe)) return { action: "refuse", reason: "Shell interpreters are not allowed in MVP.", classification: "unknown", warning };
   if (containsShellSyntax(allValues)) return { action: "refuse", reason: "Shell operators, pipes, redirects, and command substitutions are not allowed.", classification: "unknown", warning };
   if (touchesUnsafePath(command, args, workspaceRoot, trustedDirs)) return { action: "refuse", reason: "Command targets a system path or path outside the workspace.", classification: "unknown", warning };

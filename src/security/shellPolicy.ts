@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import type { CommandDecision } from "./commandPolicy";
 import { assertInsideWorkspace, isInsideAnyRoot } from "./paths";
+import { isNativeDeleteVerb } from "./commandClassify";
 
 export type ShellDecision = CommandDecision & { commandText: string };
 
@@ -215,6 +216,8 @@ function decideSimpleCommand(commandText: string, argv: string[], workspaceRoot:
   const exe = baseCommand(argv[0]).toLowerCase();
   const args = argv.slice(1);
   const warning = getWarning(exe, args);
+
+  if (isNativeDeleteVerb(argv[0])) return refuse(commandText, "Native delete commands are disabled; use the delete_file tool to move files to the Recycle Bin.", warning);
 
   if (operatorBefore && (operatorBefore === "&&" || operatorBefore === "||" || operatorBefore === ";") && exe === "cd") {
     return confirm(commandText, "Changing directories inside shell command chains requires confirmation.");

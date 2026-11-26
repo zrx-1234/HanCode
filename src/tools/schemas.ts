@@ -33,6 +33,11 @@ export const writeFileInput = z.object({
   overwrite: z.boolean().optional(),
 });
 
+export const deleteFileInput = z.object({
+  path: z.string(),
+  recursive: z.boolean().optional(),
+});
+
 export const runCommandInput = z.object({
   command: z.string().trim().min(1, "Command cannot be empty."),
   args: z.array(z.string()).default([]),

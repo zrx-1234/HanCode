@@ -49,14 +49,14 @@ describe("bashTool", () => {
   test("requests confirmation for destructive shell command", async () => {
     const { ctx, entries, confirmations } = await createContext();
 
-    const result = await bashTool.execute({ command: "rm -r dir", description: "cleanup generated directory" }, ctx);
+    const result = await bashTool.execute({ command: "git reset --hard", description: "discard local changes" }, ctx);
 
     expect(result.isError).toBe(true);
     expect(result.content).toContain("Command denied by user");
     expect(confirmations).toHaveLength(1);
     expect(confirmations[0].title).toBe("HanCode bash command confirmation");
-    expect(confirmations[0].commandText).toBe("rm -r dir");
-    expect(confirmations[0].message).toContain("cleanup generated directory");
+    expect(confirmations[0].commandText).toBe("git reset --hard");
+    expect(confirmations[0].message).toContain("discard local changes");
     expect(confirmations[0].message).toContain("Warning:");
     expect(entries).toHaveLength(1);
     expect(entries[0].decision).toBe("deny");

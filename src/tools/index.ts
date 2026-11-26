@@ -4,6 +4,7 @@ import type { ToolContext, ToolExecutionResult } from "../agent/types";
 import { errorToMessage } from "../utils/errors";
 import { agentTool } from "./agent";
 import { bashTool } from "./bash";
+import { deleteFileTool } from "./deleteFile";
 import { editFileTool } from "./editFile";
 import { listFilesTool } from "./listFiles";
 import { memoryTool } from "./memory";
@@ -16,7 +17,7 @@ import { webFetchTool } from "./webFetch";
 import { webSearchTool } from "./webSearch";
 import { writeFileTool } from "./writeFile";
 
-const baseTools = [skillTool, agentTool, readFileTool, listFilesTool, searchTextTool, editFileTool, writeFileTool, runCommandTool, bashTool, screenshotTool, memoryTool];
+const baseTools = [skillTool, agentTool, readFileTool, listFilesTool, searchTextTool, editFileTool, writeFileTool, deleteFileTool, runCommandTool, bashTool, screenshotTool, memoryTool];
 const webTools = [webSearchTool, webFetchTool];
 
 function filterByAllowedTools(tools: typeof baseTools, allowedTools?: string[]) {

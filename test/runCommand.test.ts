@@ -49,7 +49,7 @@ describe("runCommandTool", () => {
   test("records denied confirmations", async () => {
     const { ctx, entries, confirmations } = await createContext();
 
-    const result = await runCommandTool.execute({ command: "rm", args: ["file.txt"], reason: "cleanup" }, ctx);
+    const result = await runCommandTool.execute({ command: "git", args: ["checkout", "feature"], reason: "cleanup" }, ctx);
 
     expect(result.isError).toBe(true);
     expect(result.content).toContain("Command denied by user");
@@ -62,10 +62,10 @@ describe("runCommandTool", () => {
   test("includes destructive warnings in confirmation requests", async () => {
     const { ctx, confirmations } = await createContext();
 
-    await runCommandTool.execute({ command: "rm", args: ["-r", "dir"] }, ctx);
+    await runCommandTool.execute({ command: "git", args: ["commit", "--amend"] }, ctx);
 
     expect(confirmations[0].message).toContain("Warning:");
-    expect(confirmations[0].message).toContain("recursively");
+    expect(confirmations[0].message).toContain("rewrites");
   });
 
   test("kills the running process when the run is aborted", async () => {
