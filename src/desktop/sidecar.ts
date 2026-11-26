@@ -11,7 +11,9 @@ import { saveDisabledSkills } from "../skills/state";
 import { getSkillRegistry } from "../skills/registry";
 import { buildUserContent } from "./sidecarContent";
 import type { ImageAttachment } from "./sidecarContent";
-import { appendSessionHistory, clearSessionHistory, loadSessionHistory, saveSessionHistory } from "../sessionHistory";
+import { existsSync, renameSync } from "node:fs";
+import { createSession, endSession, listSessions, loadSession, saveSession, setSessionContext } from "../sessions";
+import { historyPath, loadSessionHistory } from "../sessionHistory";
 import { seedRulesFile } from "../security/rules";
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -23,6 +25,8 @@ type SidecarCommand =
   | { id: string; type: "task.start"; taskId: string; prompt: string; images?: ImageAttachment[] }
   | { id: string; type: "task.stop"; taskId: string }
   | { id: string; type: "session.clear" }
+  | { id: string; type: "session.list" }
+  | { id: string; type: "session.resume"; sessionId: string }
   | { id: string; type: "confirmation.respond"; confirmationId: string; allowed: boolean }
   | { id: string; type: "permission.setMode"; mode: PermissionMode }
   | { id: string; type: "config.get" }
@@ -41,6 +45,8 @@ type WorkspaceState = {
   session: AgentSession;
   permissionMode: PermissionMode;
   mode: AgentMode;
+  /** Archive id of the current session; every save writes to this session's file. */
+  sessionId: string;
 };
 
 type PendingConfirmation = {
@@ -53,27 +59,50 @@ const pendingConfirmations = new Map<string, PendingConfirmation>();
 let pendingPermissionMode: PermissionMode = "normal";
 
 /**
- * The sidecar always has a usable state: before any directory is opened it runs
- * in general chat mode (read-only assistant, conversation under the data dir).
+ * The sidecar always starts with a usable, EMPTY general-chat session: opening
+ * the app never auto-loads a shared conversation. Past work lives in the
+ * per-session archive and is reachable via the history browser / resume.
  */
 function createChatWorkspace(): WorkspaceState {
   const config = loadConfig(".");
-  const session = createAgentSession();
-  session.messages.push(...loadSessionHistory(getDataDir()));
+  const meta = createSession("chat");
   return {
     config,
     // System prompt is a frozen snapshot per task sequence — memory edits
     // mid-session land on disk and enter the prompt from the next task.
     system: buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, "chat"),
-    session,
+    session: createAgentSession(),
     permissionMode: pendingPermissionMode,
     mode: "chat",
+    sessionId: meta.id,
   };
 }
 
+/**
+ * One-time migration: fold the old shared general-chat file into the archive as
+ * a single legacy session so prior conversations are not lost, then rename the
+ * legacy file so it is never imported twice.
+ */
+function importLegacyGeneralChat(): void {
+  const legacy = historyPath(getDataDir());
+  if (!existsSync(legacy)) return;
+  const messages = loadSessionHistory(getDataDir());
+  if (messages.length === 0) return;
+  const meta = createSession("chat");
+  saveSession(meta.id, messages);
+  endSession(meta.id);
+  try {
+    renameSync(legacy, `${legacy}.migrated`);
+  } catch {
+    // Best-effort: if the rename fails the legacy file stays, but the next boot
+    // would re-import; tolerate by leaving it (rare).
+  }
+}
+
 // First run seeds the global rules file (never touched again by HanCode), then
-// boot straight into general chat mode so tasks work without opening a folder.
+// boot straight into an empty general-chat session.
 seedRulesFile();
+importLegacyGeneralChat();
 workspace = createChatWorkspace();
 
 for await (const line of rl) {
@@ -93,29 +122,30 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
   try {
     switch (command.type) {
       case "workspace.open": {
+        // Switching / opening a workspace ends the current session and starts a
+        // fresh EMPTY one (past workspace work stays in the archive).
+        endSession(workspace.sessionId);
         const config = loadConfig(command.workspacePath);
-        const session = createAgentSession();
-        // Restore the persisted conversation so context survives app restarts.
-        session.messages.push(...loadSessionHistory(config.workspaceRoot));
+        const meta = createSession("workspace", config.workspaceRoot);
         workspace = {
           config,
           // System prompt is a frozen snapshot per task sequence — memory edits
           // mid-session land on disk and enter the prompt from the next task.
           system: buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, "workspace"),
-          session,
+          session: createAgentSession(),
           permissionMode: pendingPermissionMode,
           mode: "workspace",
+          sessionId: meta.id,
         };
         sendResponse(command.id, true, workspaceInfo(workspace));
         return;
       }
       case "workspace.attach": {
         if (activeTask) throw new Error("Stop the running task before attaching a workspace.");
-        // Select a running directory mid-conversation: APPEND the current chat
-        // after the target's existing history (never overwrite it), and adopt
-        // the combined history so subsequent task-end saves preserve both.
+        // Binding a directory to the current general chat keeps the SAME session
+        // (the "general → workspace" session type); only the context changes.
         const config = loadConfig(command.workspacePath);
-        workspace.session.messages = appendSessionHistory(config.workspaceRoot, workspace.session.messages);
+        setSessionContext(workspace.sessionId, "workspace", config.workspaceRoot);
         workspace.config = config;
         workspace.mode = "workspace";
         workspace.system = buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, "workspace");
@@ -151,8 +181,34 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
       }
       case "session.clear": {
         if (activeTask) throw new Error("Stop the running task before starting a new conversation.");
+        endSession(workspace.sessionId);
+        const meta = createSession(workspace.mode, workspace.mode === "workspace" ? workspace.config.workspaceRoot : undefined);
         workspace.session = createAgentSession();
-        clearSessionHistory(historyRoot(workspace));
+        workspace.sessionId = meta.id;
+        sendResponse(command.id, true, workspaceInfo(workspace));
+        return;
+      }
+      case "session.list": {
+        sendResponse(command.id, true, { sessions: listSessions() });
+        return;
+      }
+      case "session.resume": {
+        if (activeTask) throw new Error("Stop the running task before resuming a session.");
+        const loaded = loadSession(command.sessionId);
+        if (!loaded) throw new Error(`Unknown session: ${command.sessionId}`);
+        endSession(workspace.sessionId);
+        const config = loaded.meta.workspaceRoot ? loadConfig(loaded.meta.workspaceRoot) : loadConfig(".");
+        const session = createAgentSession();
+        session.messages.push(...loaded.messages);
+        workspace = {
+          config,
+          system: buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, loaded.meta.mode),
+          session,
+          permissionMode: pendingPermissionMode,
+          mode: loaded.meta.mode,
+          // Resume continues writing into the SAME archive file.
+          sessionId: loaded.meta.id,
+        };
         sendResponse(command.id, true, workspaceInfo(workspace));
         return;
       }
@@ -235,6 +291,10 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
       case "shutdown": {
         activeTask?.controller.abort();
         resolveAllConfirmations(false);
+        // Flush and close the current session so the archive reflects the work
+        // done up to window close.
+        saveSession(workspace.sessionId, workspace.session.messages);
+        endSession(workspace.sessionId);
         sendResponse(command.id, true);
         process.exit(0);
       }
@@ -263,15 +323,11 @@ function reloadWorkspaceConfig(): void {
   workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true }, workspace.mode);
 }
 
-/** Conversation persistence root: the workspace, or the data dir in chat mode. */
-function historyRoot(state: WorkspaceState): string {
-  return state.mode === "chat" ? getDataDir() : state.config.workspaceRoot;
-}
-
 function workspaceInfo(state: WorkspaceState) {
   const { config } = state;
   return {
     mode: state.mode,
+    sessionId: state.sessionId,
     workspaceRoot: state.mode === "workspace" ? config.workspaceRoot : undefined,
     model: config.model,
     baseURL: config.baseURL,
@@ -335,10 +391,9 @@ async function runTask(taskId: string, prompt: string | ReturnType<typeof buildU
   } finally {
     if (activeTask?.taskId === taskId) activeTask = undefined;
     resolveAllConfirmations(false);
-    // Persist the conversation (context + display) after every task end,
-    // whether it completed, stopped, or errored. In chat mode it lives under
-    // the data dir; workspace mode keeps it in the workspace metadata.
-    saveSessionHistory(historyRoot(current), current.session.messages);
+    // Persist the conversation into the current session's archive file after
+    // every task end, whether it completed, stopped, or errored.
+    saveSession(current.sessionId, current.session.messages);
     // Post-task memory review: distill durable facts from this task into the
     // persistent memory. Best-effort and silent on failure — a review problem
     // must never surface as a task error. Skipped when aborted (the task was

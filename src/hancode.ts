@@ -6,18 +6,14 @@ import { runAgent } from "./agent/loop";
 import { createTerminalEventSink } from "./agent/render";
 import { createAgentSession } from "./agent/types";
 import type { AgentMode, AgentSession, ConfirmationRequest } from "./agent/types";
-import { getDataDir, loadConfig } from "./config";
-import { appendSessionHistory, clearSessionHistory, loadSessionHistory, saveSessionHistory } from "./sessionHistory";
+import { loadConfig } from "./config";
+import { createSession, endSession, listSessions, loadSession, saveSession, setSessionContext } from "./sessions";
 import { seedRulesFile } from "./security/rules";
 import { createTerminalConfirmation } from "./security/confirmation";
 
-/** Where this session's conversation is persisted: the workspace, or the data dir in chat mode. */
-function historyRoot(mode: AgentMode, workspaceRoot: string): string {
-  return mode === "chat" ? getDataDir() : workspaceRoot;
-}
-
 async function main(): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let sessionId = "";
 
   try {
     console.log("HanCode interactive mode");
@@ -33,15 +29,10 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     let system = buildSystemPrompt(config.workspaceRoot, config.memory, undefined, mode);
-    let session = createAgentSession();
+    // Every launch starts with an EMPTY session; past work is in the archive.
+    sessionId = createSession(mode, mode === "workspace" ? config.workspaceRoot : undefined).id;
+    const session = createAgentSession();
     const confirm = createTerminalConfirmation(query => rl.question(query));
-
-    // Restore the persisted conversation so context survives restarts.
-    const history = loadSessionHistory(historyRoot(mode, config.workspaceRoot));
-    if (history.length > 0) {
-      session.messages.push(...history);
-      console.log(`HanCode restored ${history.length} messages from the previous conversation (type new to start over).`);
-    }
 
     printStatus(config, mode);
 
@@ -50,14 +41,41 @@ async function main(): Promise<void> {
       if (!input) continue;
       if (input === "exit" || input === "quit") break;
       if (input === "new") {
+        endSession(sessionId);
+        sessionId = createSession(mode, mode === "workspace" ? config.workspaceRoot : undefined).id;
         session.messages.length = 0;
-        clearSessionHistory(historyRoot(mode, config.workspaceRoot));
         console.log("Started a new conversation.");
         continue;
       }
-      // /workspace <path>: select a running directory mid-conversation. The
-      // current conversation is written into the target workspace metadata and
-      // the session continues there with write access.
+      if (input === "/sessions") {
+        const sessions = listSessions();
+        if (sessions.length === 0) console.log("No saved sessions.");
+        for (const s of sessions) {
+          console.log(`${s.id}  [${s.mode}]${s.workspaceRoot ? ` ${s.workspaceRoot}` : ""}  ${s.messageCount} msgs  ${s.updatedAt}  ${s.title || "(empty)"}`);
+        }
+        console.log("Use /resume <id> to continue a session.");
+        continue;
+      }
+      if (input === "/resume" || input.startsWith("/resume ")) {
+        const id = input.slice("/resume".length).trim();
+        const loaded = id ? loadSession(id) : undefined;
+        if (!loaded) {
+          console.log("Usage: /resume <id> (see /sessions)");
+          continue;
+        }
+        endSession(sessionId);
+        session.messages.length = 0;
+        session.messages.push(...loaded.messages);
+        sessionId = loaded.meta.id;
+        mode = loaded.meta.mode;
+        config = loaded.meta.workspaceRoot ? loadConfig(loaded.meta.workspaceRoot) : loadConfig(".");
+        system = buildSystemPrompt(config.workspaceRoot, config.memory, undefined, mode);
+        console.log(`Resumed session ${id} (${loaded.messages.length} messages).`);
+        printStatus(config, mode);
+        continue;
+      }
+      // /workspace <path>: bind a running directory to the CURRENT session
+      // (general → workspace); the same session continues with write access.
       if (input === "/workspace" || input.startsWith("/workspace ")) {
         const target = input.slice("/workspace".length).trim();
         if (!target) {
@@ -66,21 +84,21 @@ async function main(): Promise<void> {
         }
         try {
           const nextConfig = loadConfig(target);
-          // Append after the target's existing history (never overwrite it).
-          session.messages = appendSessionHistory(nextConfig.workspaceRoot, session.messages);
+          setSessionContext(sessionId, "workspace", nextConfig.workspaceRoot);
           mode = "workspace";
           config = nextConfig;
           system = buildSystemPrompt(config.workspaceRoot, config.memory, undefined, mode);
-          console.log(`Workspace attached: ${config.workspaceRoot} (conversation appended to its .hancode metadata; ${session.messages.length} messages total, existing history preserved).`);
+          console.log(`Workspace attached: ${config.workspaceRoot} (same session continues with write access).`);
           printStatus(config, mode);
         } catch (error) {
           console.error(error instanceof Error ? error.message : String(error));
         }
         continue;
       }
-      await runOnce(input, config, system, session, confirm, mode);
+      await runOnce(input, config, system, session, confirm, mode, sessionId);
     }
   } finally {
+    if (sessionId) endSession(sessionId);
     rl.close();
   }
 }
@@ -96,7 +114,7 @@ function printStatus(config: ReturnType<typeof loadConfig>, mode: AgentMode): vo
   console.log(`HanCode base URL: ${config.baseURL}`);
   console.log(`HanCode web: ${config.web.enabled ? "enabled" : "disabled"}`);
   if (!config.apiKey) console.log("HanCode API key: not set in hancode.config.json; SDK fallback auth will be used if available.");
-  console.log("Type exit or quit to leave.\n");
+  console.log("Commands: new, /sessions, /resume <id>, /workspace <path>, exit.\n");
 }
 
 async function runOnce(
@@ -106,6 +124,7 @@ async function runOnce(
   session: AgentSession,
   confirm: (request: ConfirmationRequest) => Promise<boolean>,
   mode: AgentMode,
+  sessionId: string,
 ): Promise<void> {
   const eventSink = createTerminalEventSink();
 
@@ -142,8 +161,8 @@ async function runOnce(
       console.error(String(error));
     }
   } finally {
-    // Persist the conversation after every task end (completed or failed).
-    saveSessionHistory(historyRoot(mode, config.workspaceRoot), session.messages);
+    // Persist into the current session's archive file after every task end.
+    saveSession(sessionId, session.messages);
   }
 }
 

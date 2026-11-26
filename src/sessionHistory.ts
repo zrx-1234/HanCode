@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages/messages";
 
 /**
- * Per-workspace conversation history, persisted as JSONL under
- * `<workspace>/.hancode/conversation.jsonl` so the context survives app
- * restarts. Each line is `{ v, role, content }` in Anthropic API message
- * format; malformed lines are skipped so one bad line cannot disable the
- * whole history.
+ * Conversation history codec: JSONL where each line is `{ v, role, content }` in
+ * Anthropic API message format; malformed lines are skipped so one bad line
+ * cannot disable the whole history. Path-level primitives are shared by the
+ * per-session archive (sessions.ts); the workspace-root wrappers remain for
+ * legacy single-file history and tests.
  */
 
 const HISTORY_VERSION = 1;
@@ -31,46 +31,16 @@ export function historyPath(workspaceRoot: string): string {
  * always valid API history (every tool_use answered, capped in length).
  */
 export function loadSessionHistory(workspaceRoot: string): MessageParam[] {
-  return sanitizeHistory(readHistoryFile(workspaceRoot).slice(-HISTORY_MAX_MESSAGES));
+  return sanitizeHistory(loadHistoryFromPath(historyPath(workspaceRoot)).slice(-HISTORY_MAX_MESSAGES));
 }
 
 /** Persist the session messages, keeping only the most recent entries. */
 export function saveSessionHistory(workspaceRoot: string, messages: MessageParam[]): void {
-  const trimmed = messages.slice(-HISTORY_MAX_MESSAGES);
-  const lines = trimmed.map(message => JSON.stringify({ v: HISTORY_VERSION, role: message.role, content: message.content } as HistoryRecord));
-  try {
-    mkdirSync(join(workspaceRoot, ".hancode"), { recursive: true });
-    writeFileSync(historyPath(workspaceRoot), lines.length ? `${lines.join("\n")}\n` : "", "utf8");
-  } catch (error) {
-    // History is best-effort: never let a write failure break the agent run.
-    console.error(`[hancode] failed to save conversation history: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  saveHistoryToPath(historyPath(workspaceRoot), messages);
 }
 
-/**
- * Append a live session to a workspace's persisted history instead of replacing
- * it: the target's existing conversation is kept first and the new messages are
- * appended after it. Returns the combined (sanitized, capped) history so the
- * caller can adopt it as the in-memory session — otherwise the next task-end
- * save would clobber the old records again.
- */
-export function appendSessionHistory(workspaceRoot: string, messages: MessageParam[]): MessageParam[] {
-  const combined = sanitizeHistory([...loadSessionHistory(workspaceRoot), ...messages]).slice(-HISTORY_MAX_MESSAGES);
-  saveSessionHistory(workspaceRoot, combined);
-  return combined;
-}
-
-/** Delete the persisted conversation (New Chat). */
-export function clearSessionHistory(workspaceRoot: string): void {
-  try {
-    rmSync(historyPath(workspaceRoot), { force: true });
-  } catch {
-    // Ignore: a missing/unremovable history file must not break the app.
-  }
-}
-
-function readHistoryFile(workspaceRoot: string): MessageParam[] {
-  const file = historyPath(workspaceRoot);
+/** Read a JSONL history file directly (skips malformed / unknown-version lines). */
+export function loadHistoryFromPath(file: string): MessageParam[] {
   if (!existsSync(file)) return [];
   let text: string;
   try {
@@ -95,6 +65,28 @@ function readHistoryFile(workspaceRoot: string): MessageParam[] {
     messages.push({ role: record.role, content: record.content });
   }
   return messages;
+}
+
+/** Write a JSONL history file directly, keeping only the most recent entries. */
+export function saveHistoryToPath(file: string, messages: MessageParam[]): void {
+  const trimmed = messages.slice(-HISTORY_MAX_MESSAGES);
+  const lines = trimmed.map(message => JSON.stringify({ v: HISTORY_VERSION, role: message.role, content: message.content } as HistoryRecord));
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, lines.length ? `${lines.join("\n")}\n` : "", "utf8");
+  } catch (error) {
+    // History is best-effort: never let a write failure break the agent run.
+    console.error(`[hancode] failed to save conversation history: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Delete the persisted conversation (New Chat). */
+export function clearSessionHistory(workspaceRoot: string): void {
+  try {
+    rmSync(historyPath(workspaceRoot), { force: true });
+  } catch {
+    // Ignore: a missing/unremovable history file must not break the app.
+  }
 }
 
 /**

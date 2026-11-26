@@ -6,6 +6,7 @@ import { runAgent } from "./agent/loop";
 import { createTerminalEventSink } from "./agent/render";
 import { createAgentSession } from "./agent/types";
 import type { AgentMode, AgentSession, ConfirmationRequest } from "./agent/types";
+import { createSession, endSession, saveSession } from "./sessions";
 import { seedRulesFile } from "./security/rules";
 import { createTerminalConfirmation } from "./security/confirmation";
 import Anthropic from "@anthropic-ai/sdk";
@@ -13,6 +14,7 @@ import Anthropic from "@anthropic-ai/sdk";
 async function main(): Promise<void> {
   const prompt = process.argv.slice(2).join(" ").trim();
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let sessionId = "";
 
   try {
     // First run seeds the global rules file (never touched again by HanCode).
@@ -27,6 +29,9 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const system = buildSystemPrompt(config.workspaceRoot, config.memory, undefined, mode);
+    // Every launch starts with an EMPTY session archived under its own id.
+    sessionId = createSession(mode, mode === "workspace" ? config.workspaceRoot : undefined).id;
+    const session = createAgentSession();
 
     if (mode === "chat") {
       console.log("HanCode mode: general chat (read-only; no workspace).");
@@ -40,20 +45,20 @@ async function main(): Promise<void> {
     if (!config.apiKey) console.log("HanCode API key: not set in hancode.config.json; SDK fallback auth will be used if available.");
 
     if (prompt) {
-      await runOnce(prompt, config, system, mode);
+      await runOnce(prompt, config, system, mode, session, undefined, sessionId);
       return;
     }
 
-    const session = createAgentSession();
     const confirm = createTerminalConfirmation(query => rl.question(query));
 
     while (true) {
       const input = (await rl.question("HanCode > ")).trim();
       if (!input) continue;
       if (input === "exit" || input === "quit") break;
-      await runOnce(input, config, system, mode, session, confirm);
+      await runOnce(input, config, system, mode, session, confirm, sessionId);
     }
   } finally {
+    if (sessionId) endSession(sessionId);
     rl.close();
   }
 }
@@ -63,8 +68,9 @@ async function runOnce(
   config: ReturnType<typeof loadConfig>,
   system: string,
   mode: AgentMode,
-  session?: AgentSession,
-  confirm?: (request: ConfirmationRequest) => Promise<boolean>,
+  session: AgentSession,
+  confirm: ((request: ConfirmationRequest) => Promise<boolean>) | undefined,
+  sessionId: string,
 ): Promise<void> {
   const eventSink = createTerminalEventSink();
 
@@ -100,6 +106,9 @@ async function runOnce(
     } else {
       console.error(String(error));
     }
+  } finally {
+    // Persist into the current session's archive file after every task end.
+    saveSession(sessionId, session.messages);
   }
 }
 
