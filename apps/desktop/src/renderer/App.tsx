@@ -445,7 +445,8 @@ export default function App() {
       const info = await window.hancode.attachWorkspace(picked) as WorkspaceInfo;
       setWorkspaceInfo(info);
       setWorkspacePath(info.workspaceRoot ?? "");
-      // Keep the live conversation bubbles — the session continues, not resets.
+      // Replay the combined history (target's old records + the carried chat).
+      setMessages(historyToMessages(info.history));
       await window.hancode.setPermissionMode(permissionMode);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

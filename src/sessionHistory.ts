@@ -47,6 +47,19 @@ export function saveSessionHistory(workspaceRoot: string, messages: MessageParam
   }
 }
 
+/**
+ * Append a live session to a workspace's persisted history instead of replacing
+ * it: the target's existing conversation is kept first and the new messages are
+ * appended after it. Returns the combined (sanitized, capped) history so the
+ * caller can adopt it as the in-memory session — otherwise the next task-end
+ * save would clobber the old records again.
+ */
+export function appendSessionHistory(workspaceRoot: string, messages: MessageParam[]): MessageParam[] {
+  const combined = sanitizeHistory([...loadSessionHistory(workspaceRoot), ...messages]).slice(-HISTORY_MAX_MESSAGES);
+  saveSessionHistory(workspaceRoot, combined);
+  return combined;
+}
+
 /** Delete the persisted conversation (New Chat). */
 export function clearSessionHistory(workspaceRoot: string): void {
   try {

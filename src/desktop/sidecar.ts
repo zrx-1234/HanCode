@@ -11,7 +11,7 @@ import { saveDisabledSkills } from "../skills/state";
 import { getSkillRegistry } from "../skills/registry";
 import { buildUserContent } from "./sidecarContent";
 import type { ImageAttachment } from "./sidecarContent";
-import { clearSessionHistory, loadSessionHistory, saveSessionHistory } from "../sessionHistory";
+import { appendSessionHistory, clearSessionHistory, loadSessionHistory, saveSessionHistory } from "../sessionHistory";
 import { seedRulesFile } from "../security/rules";
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -111,11 +111,11 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
       }
       case "workspace.attach": {
         if (activeTask) throw new Error("Stop the running task before attaching a workspace.");
-        // Select a running directory mid-conversation: the current chat is
-        // written into the target workspace metadata and continues there with
-        // write access.
+        // Select a running directory mid-conversation: APPEND the current chat
+        // after the target's existing history (never overwrite it), and adopt
+        // the combined history so subsequent task-end saves preserve both.
         const config = loadConfig(command.workspacePath);
-        saveSessionHistory(config.workspaceRoot, workspace.session.messages);
+        workspace.session.messages = appendSessionHistory(config.workspaceRoot, workspace.session.messages);
         workspace.config = config;
         workspace.mode = "workspace";
         workspace.system = buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, "workspace");

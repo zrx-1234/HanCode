@@ -7,7 +7,7 @@ import { createTerminalEventSink } from "./agent/render";
 import { createAgentSession } from "./agent/types";
 import type { AgentMode, AgentSession, ConfirmationRequest } from "./agent/types";
 import { getDataDir, loadConfig } from "./config";
-import { clearSessionHistory, loadSessionHistory, saveSessionHistory } from "./sessionHistory";
+import { appendSessionHistory, clearSessionHistory, loadSessionHistory, saveSessionHistory } from "./sessionHistory";
 import { seedRulesFile } from "./security/rules";
 import { createTerminalConfirmation } from "./security/confirmation";
 
@@ -66,11 +66,12 @@ async function main(): Promise<void> {
         }
         try {
           const nextConfig = loadConfig(target);
-          saveSessionHistory(nextConfig.workspaceRoot, session.messages);
+          // Append after the target's existing history (never overwrite it).
+          session.messages = appendSessionHistory(nextConfig.workspaceRoot, session.messages);
           mode = "workspace";
           config = nextConfig;
           system = buildSystemPrompt(config.workspaceRoot, config.memory, undefined, mode);
-          console.log(`Workspace attached: ${config.workspaceRoot} (conversation continued; ${session.messages.length} messages saved to its .hancode metadata).`);
+          console.log(`Workspace attached: ${config.workspaceRoot} (conversation appended to its .hancode metadata; ${session.messages.length} messages total, existing history preserved).`);
           printStatus(config, mode);
         } catch (error) {
           console.error(error instanceof Error ? error.message : String(error));

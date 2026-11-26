@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages/messages";
 import {
   HISTORY_MAX_MESSAGES,
+  appendSessionHistory,
   clearSessionHistory,
   historyPath,
   loadSessionHistory,
@@ -163,6 +164,56 @@ describe("sessionHistory", () => {
     saveSessionHistory(root, []);
     expect(await readFile(historyPath(root), "utf8")).toBe("");
     expect(loadSessionHistory(root)).toEqual([]);
+    await rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("appendSessionHistory", () => {
+  test("keeps existing history and appends the new session after it", async () => {
+    const root = await tempWorkspace();
+    const old = [textMessage("user", "old q"), textMessage("assistant", "old a")];
+    saveSessionHistory(root, old);
+    const chat = [textMessage("user", "chat q"), textMessage("assistant", "chat a")];
+
+    const combined = appendSessionHistory(root, chat);
+
+    expect(combined).toEqual([...old, ...chat]);
+    expect(loadSessionHistory(root)).toEqual([...old, ...chat]);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("a later task-end save does not clobber the appended old history", async () => {
+    const root = await tempWorkspace();
+    const old = [textMessage("user", "old q"), textMessage("assistant", "old a")];
+    saveSessionHistory(root, old);
+    const session = appendSessionHistory(root, [textMessage("user", "chat q")]);
+
+    // Simulate the next task completing and saving the (adopted) session.
+    session.push(textMessage("assistant", "chat a"));
+    saveSessionHistory(root, session);
+
+    expect(loadSessionHistory(root)).toEqual([...old, textMessage("user", "chat q"), textMessage("assistant", "chat a")]);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("appending to an empty workspace behaves like a plain save", async () => {
+    const root = await tempWorkspace();
+    const chat = [textMessage("user", "q"), textMessage("assistant", "a")];
+    expect(appendSessionHistory(root, chat)).toEqual(chat);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("combined history is capped to HISTORY_MAX_MESSAGES (newest kept)", async () => {
+    const root = await tempWorkspace();
+    const old: MessageParam[] = [];
+    for (let i = 0; i < HISTORY_MAX_MESSAGES; i++) old.push(textMessage(i % 2 === 0 ? "user" : "assistant", `old ${i}`));
+    saveSessionHistory(root, old);
+    const chat = [textMessage("user", "new q"), textMessage("assistant", "new a")];
+
+    const combined = appendSessionHistory(root, chat);
+
+    expect(combined).toHaveLength(HISTORY_MAX_MESSAGES);
+    expect(combined[combined.length - 1]).toEqual(textMessage("assistant", "new a"));
     await rm(root, { recursive: true, force: true });
   });
 });

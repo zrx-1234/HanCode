@@ -13,8 +13,8 @@
   桌面端打开即用）。只读助手：读整机文件、联网检索、子 Agent、只读命令、持久记忆；
   不能创建/修改/删除文件。会话记录与审计落在用户数据目录（`%APPDATA%\hancode\`，
   可用 `HANCODE_DATA_DIR` 覆盖）。CLI 用 `/workspace <路径>`、桌面端用顶栏「绑定
-  运行目录」按钮在中途选定目录：当前对话写入目标目录 `.hancode/conversation.jsonl`
-  元数据后会话无缝升级为工作区模式。
+  运行目录」按钮在中途选定目录：当前对话**追加**到目标目录 `.hancode/conversation.jsonl`
+  已有历史之后（不覆盖），会话无缝升级为工作区模式。
 - **全局规则文件 `rules.md`**：用户手动维护的 deny 清单（`[deny_read]` /
   `[deny_write]` / `[deny_command]`，支持路径前缀与 glob），HanCode 永远只读不写
   （代码层面硬性保护，规则文件与 `hancode.config.json` 任何工具都改不了）。首次
@@ -41,6 +41,9 @@
   pre-commit 钩子 `scripts/git-hooks/pre-commit`，每次提交自动更新 `package.json`
   末位版本并随提交入库；用 `git config core.hooksPath scripts/git-hooks` 启用。
   安装包文件名随版本号变化。
+- **绑定目录改为追加**：`workspace.attach` / `/workspace` 不再覆盖目标工作区的
+  既有会话记录，而是把当前对话追加在其后（`appendSessionHistory`），并让内存会话
+  采用合并结果，避免后续保存冲掉旧记录；桌面端绑定后回放合并历史。
 
 - **内置技能 `paperbanana`（论文配图生成）**：输入论文方法章节文字与图注，多智能体
   流水线（规划→风格化→可视化→评审迭代）产出出版级学术示意图与统计图。与 vendored

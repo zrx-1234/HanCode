@@ -1,6 +1,6 @@
 {
   "name": "hancode",
-  "version": "1.0.48",
+  "version": "1.0.49",
   "description": "HanCode MVP coding agent built with Bun, TypeScript, and Claude tool use",
   "author": "HanCode Team",
   "type": "module",
