@@ -1,8 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ContentBlockParam, MessageParam, ToolResultBlockParam, ToolUseBlock } from "@anthropic-ai/sdk/resources/messages/messages";
 import type { EffortConfig, MemoryConfig, WebConfig } from "../config";
+import { getDataDir } from "../config";
 import { JsonlAuditLogger } from "../security/auditLog";
 import { confirmInTerminal } from "../security/confirmation";
+import { loadRules } from "../security/rules";
 import { executeTool, getAllToolNames, getToolDefinitions } from "../tools/index";
 import { MEMORY_TOOL_NAME } from "../tools/memory";
 import { getSkillRegistry } from "../skills/registry";
@@ -11,7 +13,7 @@ import { addUsage, createUsageTotals, mergeUsage } from "./usage";
 import { buildThinkingParam } from "./thinking";
 import type { ThinkingMode } from "./thinking";
 import { createAgentSession } from "./types";
-import type { AgentEvent, AgentEventSink, AgentSession, ConfirmationRequest, PermissionMode, SubAgentConfig, SubAgentResult, ToolContext, ToolResultContent, UsageTotals } from "./types";
+import type { AgentEvent, AgentEventSink, AgentMode, AgentSession, ConfirmationRequest, PermissionMode, SubAgentConfig, SubAgentResult, ToolContext, ToolResultContent, UsageTotals } from "./types";
 
 /**
  * Model/runtime settings that can change *while* a run is in flight. The agent
@@ -37,6 +39,14 @@ export type RunAgentOptions = {
   /** Plain text, or content blocks (text + image) for multimodal user input. */
   prompt: string | ContentBlockParam[];
   workspaceRoot: string;
+  /**
+   * Run mode: "chat" = general assistant without a workspace (read-only tools,
+   * history/audit under the data dir); "workspace" (default) = writes allowed
+   * inside workspaceRoot.
+   */
+  mode?: AgentMode;
+  /** User-level data dir override; defaults to getDataDir(). */
+  dataDir?: string;
   apiKey: string;
   model: string;
   baseURL: string;
@@ -171,19 +181,27 @@ export async function runAgent(options: RunAgentOptions): Promise<void> {
 
   // Build the context object that every tool executor receives (workspace path,
   // confirmation callback, audit logger, abort signal, etc.). The memory tool is
-  // only offered when the memory feature is enabled.
+  // only offered when the memory feature is enabled. The mode picks the tool
+  // set (chat = read-only) and where audit output lands; the global rules are
+  // loaded once per task so user edits apply from the next task.
+  const mode = options.mode ?? "workspace";
+  const dataDir = options.dataDir ?? getDataDir();
+  const rules = loadRules();
   const memoryEnabled = options.memory?.enabled !== false;
-  const allToolNames = getAllToolNames(options.web).filter(name => memoryEnabled || name !== MEMORY_TOOL_NAME);
+  const allToolNames = getAllToolNames(options.web, mode).filter(name => memoryEnabled || name !== MEMORY_TOOL_NAME);
   const allowedTools = options.allowedTools?.filter(name => memoryEnabled || name !== MEMORY_TOOL_NAME)
     ?? allToolNames;
   const ctx: ToolContext = {
     workspaceRoot: options.workspaceRoot,
     readState: session.readState,
     confirm: options.confirm ?? confirmInTerminal,
-    audit: new JsonlAuditLogger(options.workspaceRoot),
+    audit: new JsonlAuditLogger(mode === "chat" ? dataDir : options.workspaceRoot),
     signal,
     web: options.web,
     permissionMode: options.permissionMode ?? "normal",
+    mode,
+    dataDir,
+    rules,
     allowedTools,
     runSubAgent,
     skills: getSkillRegistry(),
@@ -226,6 +244,8 @@ export async function runAgent(options: RunAgentOptions): Promise<void> {
       await runAgent({
         prompt: config.prompt,
         workspaceRoot: options.workspaceRoot,
+        mode,
+        dataDir,
         apiKey: options.apiKey,
         model: config.model ?? options.model,
         baseURL: options.baseURL,
@@ -351,7 +371,7 @@ export async function runAgent(options: RunAgentOptions): Promise<void> {
         thinking: buildThinkingParam(requestBaseURL, settings.thinkingMode ?? "auto", settings.effort),
         output_config: settings.effort === "auto" ? undefined : { effort: settings.effort },
         system: options.system,
-        tools: getToolDefinitions(options.web, options.allowedTools),
+        tools: getToolDefinitions(options.web, options.allowedTools, mode),
         messages,
       }, { signal });
 

@@ -21,6 +21,7 @@ export type GlobalRules = {
 };
 
 const EMPTY_RULES: GlobalRules = { denyRead: [], denyWrite: [], denyCommand: [] };
+export { EMPTY_RULES };
 
 const SECTION_KEY: Record<"deny_read" | "deny_write" | "deny_command", keyof GlobalRules> = {
   deny_read: "denyRead",

@@ -36,6 +36,37 @@ describe("decideCommand", () => {
     expect(decideCommand("git", ["push"], root).action).toBe("refuse");
   });
 
+  test("global package installs confirm as write (super auto-approves)", () => {
+    const decision = decideCommand("npm", ["install", "-g", "typescript"], root);
+    expect(decision.action).toBe("confirm");
+    expect(decision.classification).toBe("write");
+  });
+
+  test("system-level commands confirm with the system classification", () => {
+    for (const [exe, args] of [["diskpart", []], ["setx", ["HC_VAR", "1"]], ["reg", ["delete", "HKLM\\X"]], ["pip", ["uninstall", "requests"]]] as const) {
+      const decision = decideCommand(exe, [...args], root);
+      expect(decision.action).toBe("confirm");
+      expect(decision.classification).toBe("system");
+    }
+  });
+
+  test("read-whitelisted commands may read outside the workspace", () => {
+    const outside = join(root, "..", "outside.txt");
+    expect(decideCommand("cat", [outside], root).action).toBe("allow");
+    expect(decideCommand("tasklist", [], root).action).toBe("allow");
+  });
+
+  test("deny_read rules refuse read-whitelisted paths", () => {
+    const rules = { denyRead: [join(root, "..", "secret")], denyWrite: [], denyCommand: [] };
+    expect(decideCommand("cat", [join(root, "..", "secret", "k.pem")], root, [], rules).action).toBe("refuse");
+  });
+
+  test("deny_command rules refuse the command by name", () => {
+    const rules = { denyRead: [], denyWrite: [], denyCommand: ["shutdown"] };
+    expect(decideCommand("shutdown", ["/s"], root, [], rules).action).toBe("refuse");
+    expect(decideCommand("shutdown.exe", ["/s"], root, [], rules).action).toBe("refuse");
+  });
+
   test("refuses shell interpreters", () => {
     expect(decideCommand("bash", ["-lc", "bun test"], root).action).toBe("refuse");
     expect(decideCommand("powershell.exe", ["Get-ChildItem"], root).action).toBe("refuse");
@@ -49,8 +80,10 @@ describe("decideCommand", () => {
     expect(decideCommand("node", ["script.js", "line\nbreak"], root).action).toBe("refuse");
   });
 
-  test("refuses global installs", () => {
-    expect(decideCommand("npm", ["install", "-g", "typescript"], root).action).toBe("refuse");
+  test("refuses global installs is superseded by the write tier (confirmed above)", () => {
+    // Kept as documentation: `npm i -g` is no longer refused; it confirms as
+    // write so super mode can auto-approve it (user decision).
+    expect(decideCommand("npm", ["install", "-g", "typescript"], root).action).toBe("confirm");
   });
 
   test("refuses inline code execution", () => {
@@ -60,9 +93,13 @@ describe("decideCommand", () => {
     expect(decideCommand("deno", ["eval", "console.log(1)"], root).action).toBe("refuse");
   });
 
-  test("refuses destructive git commands", () => {
-    expect(decideCommand("git", ["reset", "--hard"], root).action).toBe("refuse");
-    expect(decideCommand("git", ["clean", "-fd"], root).action).toBe("refuse");
+  test("destructive git commands confirm as system (never auto-approved)", () => {
+    const reset = decideCommand("git", ["reset", "--hard"], root);
+    expect(reset.action).toBe("confirm");
+    expect(reset.classification).toBe("system");
+    const clean = decideCommand("git", ["clean", "-fd"], root);
+    expect(clean.action).toBe("confirm");
+    expect(clean.classification).toBe("system");
   });
 
   test("refuses paths outside the workspace including args after --", () => {
@@ -85,9 +122,8 @@ describe("decideCommand", () => {
     expect(decideCommand("python3", [script], root, [skillDir]).action).toBe("confirm");
   });
 
-  test("trusted dirs do not exempt system paths or UNC paths", () => {
+  test("trusted dirs do not exempt UNC paths", () => {
     const trusted = [resolve(tmpdir(), "hancode-skill-test")];
-    expect(decideCommand("cat", ["/etc/passwd"], root, trusted).action).toBe("refuse");
     expect(decideCommand("cat", ["//host/share/x"], root, trusted).action).toBe("refuse");
   });
 });

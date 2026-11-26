@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import type { HanCodeTool } from "../agent/types";
 import { buildImageContentBlocks, extToMediaType } from "./images";
 import { limitOutput } from "../security/outputLimit";
-import { isDirectory, resolveWorkspacePath } from "../security/paths";
+import { isDirectory, resolveReadPath } from "../security/paths";
 import { sha256 } from "../utils/fs";
 import { withLineNumbers } from "../utils/text";
 import { readFileInput } from "./schemas";
@@ -15,14 +15,14 @@ export const readFileTool: HanCodeTool = {
   definition: {
     name: "read_file",
     description:
-      "Read a UTF-8 text file inside the fixed workspace. Call this before editing a file. " +
+      "Read a UTF-8 text file. Reads are machine-wide: relative paths resolve against the workspace, absolute paths may point anywhere (except paths denied by the global rules file). Call this before editing a file. " +
       "Image files (png/jpg/jpeg/webp/gif) are returned as image content blocks so the model can see them.",
     strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        path: { type: "string", description: "Workspace-relative file path." },
+        path: { type: "string", description: "File path: workspace-relative or absolute." },
         offset: { type: "integer", description: "Optional zero-based line offset." },
         limit: { type: "integer", description: "Optional maximum number of lines to return." },
       },
@@ -31,7 +31,7 @@ export const readFileTool: HanCodeTool = {
   },
   async execute(input, ctx) {
     const parsed = readFileInput.parse(input);
-    const resolved = await resolveWorkspacePath(ctx.workspaceRoot, parsed.path, { mustExist: true });
+    const resolved = await resolveReadPath(ctx.workspaceRoot, parsed.path, ctx.rules);
     if (await isDirectory(resolved.absolutePath)) throw new Error("read_file cannot read a directory.");
 
     const s = await stat(resolved.absolutePath);

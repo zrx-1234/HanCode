@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import type { HanCodeTool } from "../agent/types";
-import { resolveWorkspacePath } from "../security/paths";
+import { resolveWritePath } from "../security/paths";
 import { atomicWriteFile, sha256 } from "../utils/fs";
 import { normalizeInsertedLineEndings } from "../utils/text";
 import { editFileInput } from "./schemas";
@@ -25,7 +25,7 @@ export const editFileTool: HanCodeTool = {
     const parsed = editFileInput.parse(input);
     if (parsed.old_text === parsed.new_text) throw new Error("old_text and new_text are identical.");
 
-    const resolved = await resolveWorkspacePath(ctx.workspaceRoot, parsed.path, { mustExist: true, forWrite: true });
+    const resolved = await resolveWritePath(ctx.workspaceRoot, parsed.path, { mustExist: true }, ctx.rules);
     const prior = ctx.readState.get(resolved.absolutePath);
     if (!prior?.fullyRead) throw new Error("Refusing edit: call read_file on the full file first.");
 

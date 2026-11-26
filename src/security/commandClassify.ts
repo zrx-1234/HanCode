@@ -66,6 +66,13 @@ const READ_VERBS = new Set([
 /** Verbs that are read-only only when a forbidden flag is absent. */
 const CONDITIONAL_READ_VERBS = new Set(["find", "sed"]);
 
+/** Workspace-local mutation verbs: `write` tier (super auto-approves, paths stay workspace-bound). */
+const LOCAL_WRITE_VERBS = new Set([
+  "mkdir", "touch", "mv", "cp", "ln", "tee", "truncate", "install",
+  "chmod", "chown", "chgrp", "sed", // sed without -i is read; with -i it lands here via the flag check
+  "zip", "unzip", "gzip", "gunzip", "tar",
+]);
+
 const FORBIDDEN_FLAGS: Record<string, string[]> = {
   find: ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fprint0", "-fls"],
   sed: ["-i", "--in-place"],
@@ -184,10 +191,12 @@ function classifyGit(exe: string, args: string[]): CommandClass | undefined {
   if (sub === "rm" || sub === "clean") return "system"; // git-internal hard deletes (not trashed)
   if (sub === "reset" && lower.includes("--hard")) return "system";
   if (sub === "stash") {
-    const op = args[1]?.toLowerCase() ?? "list";
+    const op = args[1]?.toLowerCase() ?? "";
     if (["list", "show"].includes(op)) return "read";
-    return ["drop", "clear"].includes(op) ? "system" : "write";
+    if (["drop", "clear"].includes(op)) return "system";
+    return "write"; // push/pop/apply/branch or bare `git stash`
   }
+  if (sub === "branch" && args.some(a => /^-[dDmM]/.test(a))) return "write"; // delete/rename branch
   if (GIT_READ.has(sub)) return "read";
   if (GIT_WRITE.has(sub)) return "write";
   return undefined;
@@ -211,6 +220,13 @@ function isTestCommand(exe: string, args: string[]): boolean {
   return false;
 }
 
+/** Package scripts that only inspect (no artifacts): `run typecheck` / `run check`. */
+function isReadScriptCommand(exe: string, args: string[]): boolean {
+  const sub = args[0]?.toLowerCase() ?? "";
+  if (!(exe === "npm" || exe === "pnpm" || exe === "yarn" || exe === "bun")) return false;
+  return sub === "run" && ["typecheck", "check"].includes(args[1]?.toLowerCase() ?? "");
+}
+
 /** Go's subcommands span build/test/install/read, so handle them explicitly. */
 function classifyGo(args: string[]): CommandClass {
   const sub = args[0]?.toLowerCase() ?? "";
@@ -225,7 +241,9 @@ function isBuildCommand(exe: string, args: string[]): boolean {
   if (BUILD_VERBS.has(exe)) return true;
   const sub = args[0]?.toLowerCase() ?? "";
   if ((exe === "cargo" || exe === "go" || exe === "dotnet" || exe === "gradle" || exe === "mvn") && sub === "build") return true;
-  if ((exe === "npm" || exe === "pnpm" || exe === "yarn" || exe === "bun") && sub === "run") return args[1] !== undefined; // run <script> = workspace-local
+  // `run <script>` executes an arbitrary package.json script: workspace-local
+  // write tier (test/typecheck/check are read/test and handled above).
+  if ((exe === "npm" || exe === "pnpm" || exe === "yarn" || exe === "bun") && sub === "run") return args[1] !== undefined;
   return false;
 }
 
@@ -271,11 +289,18 @@ export function classifyCommand(command: string, args: string[]): CommandClass {
 
   if (isTestCommand(exe, args)) return "test";
 
+  if (isReadScriptCommand(exe, args)) return "read";
+
   if (SYSTEM_VERBS.has(exe) || SYSTEM_PREFIXES.some(prefix => exe.startsWith(prefix))) return "system";
 
   if (isBuildCommand(exe, args)) return "write";
 
+  // Formatter/fixer flags turn any tool into a workspace writer.
+  if (args.some(arg => arg === "--write" || arg === "--fix" || arg === "--fix-type")) return "write";
+
   if (isReadWhitelisted(command, args)) return "read";
+
+  if (LOCAL_WRITE_VERBS.has(exe)) return "write";
 
   return "unknown";
 }

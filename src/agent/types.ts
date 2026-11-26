@@ -2,6 +2,13 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { ImageBlockParam, MessageParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
 import type { MemoryConfig, WebConfig } from "../config";
 import type { SkillRegistry } from "../skills/registry";
+import type { GlobalRules } from "../security/rules";
+
+/**
+ * Run mode: "workspace" = a directory was selected (writes allowed inside it);
+ * "chat" = general assistant without a workspace (read-only, no file writes).
+ */
+export type AgentMode = "chat" | "workspace";
 
 export type ReadState = {
   relativePath: string;
@@ -113,6 +120,12 @@ export type ToolContext = {
   signal: AbortSignal;
   web: WebConfig;
   permissionMode: PermissionMode;
+  /** Run mode; defaults to "workspace" when absent (e.g. in older tests). */
+  mode?: AgentMode;
+  /** User-level data dir: audit/history base in chat mode, trash quarantine root. */
+  dataDir?: string;
+  /** Global rules snapshot (deny_read/deny_write/deny_command), frozen per task. */
+  rules?: GlobalRules;
   /** If set, restricts which tools are visible/executable in this context. */
   allowedTools?: string[];
   /** Factory for spawning sub-agents. Present in normal runs; tests may omit. */

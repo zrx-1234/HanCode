@@ -1,7 +1,6 @@
 import { stat } from "node:fs/promises";
 import type { HanCodeTool } from "../agent/types";
-import { resolveWorkspacePath } from "../security/paths";
-import { isAlwaysProtectedWrite } from "../security/rules";
+import { resolveWritePath } from "../security/paths";
 import { moveToTrash } from "../security/trash";
 import { deleteFileInput } from "./schemas";
 
@@ -27,9 +26,8 @@ export const deleteFileTool: HanCodeTool = {
   },
   async execute(input, ctx) {
     const parsed = deleteFileInput.parse(input);
-    const resolved = await resolveWorkspacePath(ctx.workspaceRoot, parsed.path, { mustExist: true, forWrite: true });
+    const resolved = await resolveWritePath(ctx.workspaceRoot, parsed.path, { mustExist: true }, ctx.rules);
     if (resolved.absolutePath === ctx.workspaceRoot) throw new Error("Refusing to delete the workspace root.");
-    if (isAlwaysProtectedWrite(resolved.absolutePath)) throw new Error("Refusing to delete a protected file.");
 
     const s = await stat(resolved.absolutePath);
     if (s.isDirectory() && !parsed.recursive) throw new Error("Refusing to delete a directory without recursive=true.");

@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { HanCodeTool } from "../agent/types";
+import { getDataDir } from "../config";
 import { decideShellCommand } from "../security/shellPolicy";
 import { limitOutput } from "../security/outputLimit";
 import { applyPermissionMode } from "../security/permissionMode";
+import { loadRules } from "../security/rules";
 import { bashInput } from "./schemas";
 import { interpretExit, killProcessTree, persistLargeOutput } from "./runCommand";
 
@@ -36,8 +39,24 @@ export const bashTool: HanCodeTool = {
   async execute(input, ctx) {
     const parsed = bashInput.parse(input);
     const commandText = parsed.command;
-    const policyDecision = decideShellCommand(commandText, ctx.workspaceRoot, ctx.trustedDirs ?? []);
+    const rules = ctx.rules ?? loadRules();
+    const policyDecision = decideShellCommand(commandText, ctx.workspaceRoot, ctx.trustedDirs ?? [], rules);
     const decision = applyPermissionMode(policyDecision, ctx.permissionMode);
+
+    // General chat mode: only provably read-only commands may run.
+    if (ctx.mode === "chat" && !(policyDecision.action === "allow" && policyDecision.classification === "read")) {
+      const reason = "General chat mode only allows read-only commands. Select a workspace (running directory) to run commands that modify files.";
+      await ctx.audit.log({
+        time: new Date().toISOString(),
+        command: "bash",
+        args: ["-lc", commandText],
+        commandText,
+        cwd: ctx.workspaceRoot,
+        decision: "refuse",
+        reason,
+      });
+      return { content: `Command refused: ${reason}`, isError: true };
+    }
 
     if (decision.action === "refuse") {
       await ctx.audit.log({
@@ -171,7 +190,10 @@ export const bashTool: HanCodeTool = {
       const durationMs = Date.now() - started;
       const interpretation = interpretExit("bash", ["-lc", commandText], exitCode);
       const output = formatCommandOutput(commandText, exitCode, timedOut, stdout, stderr, interpretation.note);
-      const persisted = await persistLargeOutput(ctx.workspaceRoot, output, started);
+      // Large outputs land under the workspace normally, or under the data dir
+      // in chat mode (the model reads them back via absolute paths).
+      const outputBase = ctx.mode === "chat" ? (ctx.dataDir ?? getDataDir()) : ctx.workspaceRoot;
+      const persisted = await persistLargeOutput(outputBase, output, started);
 
       await ctx.audit.log({
         time: new Date(started).toISOString(),
@@ -191,7 +213,7 @@ export const bashTool: HanCodeTool = {
       });
 
       const content = persisted.relativePath
-        ? `${limitOutput(output)}\n\nFull output saved to ${persisted.relativePath}`
+        ? `${limitOutput(output)}\n\nFull output saved to ${ctx.mode === "chat" ? join(outputBase, persisted.relativePath) : persisted.relativePath}`
         : output;
       return { content, isError: timedOut || interpretation.isError };
     } finally {

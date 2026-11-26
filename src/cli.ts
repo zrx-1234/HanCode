@@ -5,7 +5,8 @@ import { buildSystemPrompt } from "./agent/prompt";
 import { runAgent } from "./agent/loop";
 import { createTerminalEventSink } from "./agent/render";
 import { createAgentSession } from "./agent/types";
-import type { AgentSession, ConfirmationRequest } from "./agent/types";
+import type { AgentMode, AgentSession, ConfirmationRequest } from "./agent/types";
+import { seedRulesFile } from "./security/rules";
 import { createTerminalConfirmation } from "./security/confirmation";
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -14,11 +15,24 @@ async function main(): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
   try {
-    const workspaceInput = await rl.question("Workspace path (press Enter for current directory): ");
-    const config = loadConfig(workspaceInput || ".");
-    const system = buildSystemPrompt(config.workspaceRoot, config.memory);
+    // First run seeds the global rules file (never touched again by HanCode).
+    seedRulesFile();
+    const workspaceInput = (await rl.question("Workspace path (press Enter for general chat mode): ")).trim();
+    const mode: AgentMode = workspaceInput ? "workspace" : "chat";
+    let config: ReturnType<typeof loadConfig>;
+    try {
+      config = loadConfig(workspaceInput || ".");
+    } catch (error) {
+      console.error(`Cannot open workspace: ${error instanceof Error ? error.message : String(error)}`);
+      process.exit(1);
+    }
+    const system = buildSystemPrompt(config.workspaceRoot, config.memory, undefined, mode);
 
-    console.log(`HanCode workspace: ${config.workspaceRoot}`);
+    if (mode === "chat") {
+      console.log("HanCode mode: general chat (read-only; no workspace).");
+    } else {
+      console.log(`HanCode workspace: ${config.workspaceRoot}`);
+    }
     console.log(`HanCode model: ${config.model}`);
     console.log(`HanCode effort: ${config.effort}`);
     console.log(`HanCode base URL: ${config.baseURL}`);
@@ -26,7 +40,7 @@ async function main(): Promise<void> {
     if (!config.apiKey) console.log("HanCode API key: not set in hancode.config.json; SDK fallback auth will be used if available.");
 
     if (prompt) {
-      await runOnce(prompt, config, system);
+      await runOnce(prompt, config, system, mode);
       return;
     }
 
@@ -37,7 +51,7 @@ async function main(): Promise<void> {
       const input = (await rl.question("HanCode > ")).trim();
       if (!input) continue;
       if (input === "exit" || input === "quit") break;
-      await runOnce(input, config, system, session, confirm);
+      await runOnce(input, config, system, mode, session, confirm);
     }
   } finally {
     rl.close();
@@ -48,6 +62,7 @@ async function runOnce(
   prompt: string,
   config: ReturnType<typeof loadConfig>,
   system: string,
+  mode: AgentMode,
   session?: AgentSession,
   confirm?: (request: ConfirmationRequest) => Promise<boolean>,
 ): Promise<void> {
@@ -57,6 +72,7 @@ async function runOnce(
     await runAgent({
       prompt,
       workspaceRoot: config.workspaceRoot,
+      mode,
       apiKey: config.apiKey,
       model: config.model,
       baseURL: config.baseURL,

@@ -54,11 +54,24 @@ describe("readFileTool", () => {
     expect(ctx.readState.size).toBe(0);
   });
 
-  test("rejects file outside workspace", async () => {
+  test("reads files outside the workspace (machine-wide reads)", async () => {
     const root = await mkdtemp(join(tmpdir(), "hancode-read-"));
+    const outside = await mkdtemp(join(tmpdir(), "hancode-read-out-"));
+    await writeFile(join(outside, "note.txt"), "outside content", "utf8");
     const ctx = await createContext(root);
 
-    await expect(readFileTool.execute({ path: "../secret.txt" }, ctx)).rejects.toThrow("escapes workspace");
+    const result = await readFileTool.execute({ path: join(outside, "note.txt") }, ctx);
+
+    expect(result.content).toContain("outside content");
+  });
+
+  test("rejects reads denied by the global rules file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hancode-read-"));
+    await writeFile(join(root, "secret.pem"), "key material", "utf8");
+    const ctx = await createContext(root);
+    ctx.rules = { denyRead: ["**/*.pem"], denyWrite: [], denyCommand: [] };
+
+    await expect(readFileTool.execute({ path: "secret.pem" }, ctx)).rejects.toThrow("denied by the global rules");
   });
 
   test("rejects non-existent file", async () => {

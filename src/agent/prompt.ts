@@ -1,6 +1,8 @@
+import { getRulesPath } from "../config";
 import { getSkillRegistry } from "../skills/registry";
 import { loadMemory, renderMemoryBlock } from "../memory";
 import type { MemoryConfig } from "../config";
+import type { AgentMode } from "./types";
 
 /**
  * Renderer capabilities that change how the model should shape its replies.
@@ -15,9 +17,11 @@ export type PromptUiOptions = {
  * Builds the system prompt for a run. `memory` gates the persistent-memory
  * section; when enabled the current MEMORY.md entries are rendered as a frozen
  * snapshot inside a fenced block (writes during the run land on disk but do
- * not change this prompt — the next task picks them up).
+ * not change this prompt — the next task picks them up). `mode` selects
+ * between the workspace prompt (full tool set) and the chat prompt (read-only
+ * general assistant without a workspace).
  */
-export function buildSystemPrompt(workspaceRoot: string, memory?: MemoryConfig, ui?: PromptUiOptions): string {
+export function buildSystemPrompt(workspaceRoot: string, memory?: MemoryConfig, ui?: PromptUiOptions, mode: AgentMode = "workspace"): string {
   const skills = getSkillRegistry().list();
   const memoryBlock = memory && memory.enabled ? renderMemoryBlock(loadMemory()) : "";
   const memorySection = memoryBlock
@@ -30,13 +34,36 @@ export function buildSystemPrompt(workspaceRoot: string, memory?: MemoryConfig, 
     ? `\n\n## Inline images\nThe chat UI renders markdown image embeds inline. When this task creates or modifies an image file in the workspace (PNG, JPG, JPEG, WebP, GIF, or SVG) — e.g. charts, rendered diagrams, generated or edited images — embed each such image in your final response as markdown: ![short description](workspace-relative-path). Path rules:\n- Use the workspace-relative path with forward slashes, e.g. \`![revenue chart](.hancode/charts/revenue.png)\`.\n- Embed each produced image exactly once; do not repeat an image or embed files you only read for analysis.\n- Never embed base64 data, absolute paths, or file:// URLs.`
     : "";
 
+  if (mode === "chat") {
+    return `You are HanCode, a local AI assistant running in general chat mode (no workspace selected).
+
+Mode: general chat — read-only
+- Reads are machine-wide: read_file, list_files, and search_text accept workspace-relative or absolute paths anywhere on this machine, except paths denied by the global rules file (${getRulesPath()}).
+- bash / run_command may only run provably read-only commands (e.g. checking files, processes, or system information). Commands that create, modify, or delete anything are refused in this mode.
+- Use web_search for current or external public-web information, web_fetch for a known public URL, and the agent tool for independent parallel sub-tasks. Sub-agents inherit the same read-only limits.
+- You CANNOT create, edit, or delete files. If the task requires writing files, tell the user to select a workspace (running directory) first — the conversation continues there without losing context.
+
+Rules:
+- Prefer dedicated tools over shell commands: list_files to discover files, search_text to search, read_file to inspect.
+- Prefer web_search/web_fetch over bash with curl or wget for web research. If web tools are unavailable or refused by policy, do not try to bypass them with shell commands.
+- Cite source URLs in final answers when web tools were used.
+- Native delete commands (rm, del, erase, rd, rmdir) are never allowed; deletion is only available via the delete_file tool (Recycle Bin) inside a workspace.
+- If a tool result already answers the question, confirms the change, or shows a blocker, provide the final response instead of calling another tool.
+- Before each tool call, verify the result is strictly necessary and not already available in the conversation.
+- If a repeated tool call is refused, use the previous result already in context and finish or choose a genuinely different safe action.
+- When a task can be split into multiple independent sub-tasks, use the agent tool to dispatch them concurrently with self-contained prompts. Sub-agents cannot spawn further sub-agents.
+- Keep final responses concise: answer the question, summarize what was checked, and note anything that needs a workspace.${memorySection}${skillsSection}`;
+  }
+
   return `You are HanCode, a minimal coding agent running locally in a fixed workspace.
 
 Workspace: ${workspaceRoot}
 
 Rules:
-- Operate only inside the workspace. Treat all paths as workspace-relative unless an absolute path is clearly inside the workspace.
+- Reads are machine-wide: read_file, list_files, search_text, and read-only shell commands may read any path on this machine (absolute paths allowed), except paths denied by the global rules file (${getRulesPath()}).
+- Writes are workspace-only: write_file, edit_file, delete_file, and any command that modifies files are restricted to the workspace and to paths not denied by the global rules file.
 - Prefer dedicated tools for workspace operations: use list_files to discover files, search_text to search, read_file to inspect, edit_file for exact replacements, and write_file for new files.
+- Delete files only with the delete_file tool — it moves them to the Recycle Bin so they stay recoverable. Native delete commands (rm, del, erase, rd, rmdir) are refused.
 - Use web_search for current, recent, or external public-web information not present in the workspace. Use web_fetch for a known public URL or to inspect selected search results in detail.
 - Prefer web_search/web_fetch over bash with curl or wget for web research. If web tools are unavailable or refused by policy, do not try to bypass them with shell commands.
 - Cite source URLs in final answers when web tools were used. web_fetch is public-web-only and does not execute JavaScript or use authentication.

@@ -1,7 +1,8 @@
 import { isAbsolute, resolve } from "node:path";
 import type { CommandDecision } from "./commandPolicy";
 import { assertInsideWorkspace, isInsideAnyRoot } from "./paths";
-import { isNativeDeleteVerb } from "./commandClassify";
+import { classifyCommand, isNativeDeleteVerb, isReadWhitelisted } from "./commandClassify";
+import { EMPTY_RULES, isDeniedCommand, isDeniedRead, isDeniedWrite, type GlobalRules } from "./rules";
 
 export type ShellDecision = CommandDecision & { commandText: string };
 
@@ -22,12 +23,16 @@ type Redirection = {
 };
 
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe"]);
-const READ_COMMANDS = new Set(["pwd", "ls", "rg", "grep", "cat", "head", "tail", "wc", "file", "stat", "find"]);
-const WRITE_COMMANDS = new Set(["mkdir", "touch", "mv", "cp", "chmod", "chown", "prettier", "eslint"]);
 const SYSTEM_PATH_MARKERS = ["/", "/etc", "/usr", "/bin", "/sbin", "/system", "c:\\windows", "c:/windows", "c:\\program files", "c:/program files"];
 const SAFE_ENV = new Set(["CI", "NO_COLOR", "FORCE_COLOR", "NODE_ENV", "BUN_CONFIG_VERBOSE_FETCH"]);
 
-export function decideShellCommand(commandText: string, workspaceRoot: string, trustedDirs: string[] = []): ShellDecision {
+/**
+ * Decides whether a bash command string may run. Mirrors commandPolicy's tier
+ * semantics: read/test allow; write confirms (super auto-approves); system and
+ * unknown always confirm. Read-whitelisted verbs may read machine-wide (within
+ * deny_read); redirection targets and every other command stay workspace-bound.
+ */
+export function decideShellCommand(commandText: string, workspaceRoot: string, trustedDirs: string[] = [], rules: GlobalRules = EMPTY_RULES): ShellDecision {
   const text = commandText.trim();
   if (!text) return refuse(text, "Command cannot be empty.");
   if (hasCommandSubstitution(text)) return refuse(text, "Command substitution is not allowed in bash commands.");
@@ -46,14 +51,15 @@ export function decideShellCommand(commandText: string, workspaceRoot: string, t
     if (typeof parsed === "string") return confirm(text, parsed);
     if (parsed.argv.length === 0) return confirm(text, "Empty shell command segment requires confirmation.");
 
-    const redirectionDecision = decideRedirections(text, parsed.redirections, workspaceRoot, trustedDirs);
+    const readWhitelisted = isReadWhitelisted(parsed.argv[0], parsed.argv.slice(1));
+    const redirectionDecision = decideRedirections(text, parsed.redirections, workspaceRoot, trustedDirs, readWhitelisted, rules);
     if (redirectionDecision.action === "refuse") return redirectionDecision;
     if (redirectionDecision.action === "confirm") sawConfirm ??= redirectionDecision;
 
     const envDecision = decideEnvironment(text, parsed.env);
     if (envDecision.action === "confirm") sawConfirm ??= envDecision;
 
-    const decision = decideSimpleCommand(text, parsed.argv, workspaceRoot, trustedDirs, segment.operatorBefore);
+    const decision = decideSimpleCommand(text, parsed.argv, workspaceRoot, trustedDirs, rules, segment.operatorBefore);
     if (decision.action === "refuse") return decision;
     if (decision.action === "confirm") sawConfirm ??= decision;
     if (decision.action === "allow" && decision.classification === "read") sawRead = true;
@@ -195,13 +201,24 @@ function flush(tokens: string[], token: string): void {
   if (token) tokens.push(token);
 }
 
-function decideRedirections(commandText: string, redirections: Redirection[], workspaceRoot: string, trustedDirs: string[]): ShellDecision {
+function decideRedirections(commandText: string, redirections: Redirection[], workspaceRoot: string, trustedDirs: string[], readAllowed: boolean, rules: GlobalRules): ShellDecision {
   for (const redirection of redirections) {
     if (!redirection.target) return confirm(commandText, "Shell redirection without a target requires confirmation.");
-    if (isUnsafePathToken(redirection.target, workspaceRoot, trustedDirs)) return refuse(commandText, "Shell redirection targets a system path or path outside the workspace.");
-    if (redirection.op === ">" || redirection.op === ">>") return confirm(commandText, "Output redirection may modify workspace files.", "This command writes shell output to a file.");
+    if (redirection.op === "<") {
+      // Input redirection is a read: machine-wide for read-whitelisted
+      // segments, workspace-bound otherwise; deny_read always applies.
+      if (isUnsafePathToken(redirection.target, workspaceRoot, trustedDirs, readAllowed, rules)) {
+        return refuse(commandText, "Input redirection targets a path outside the workspace or denied by rules.");
+      }
+      continue;
+    }
+    // Output redirection writes a file: strictly workspace-bound (never read-relaxed).
+    if (isUnsafePathToken(redirection.target, workspaceRoot, trustedDirs, false, rules)) {
+      return refuse(commandText, "Shell redirection targets a system path or path outside the workspace.");
+    }
+    return confirm(commandText, "Output redirection may modify workspace files.", "This command writes shell output to a file.", "write");
   }
-  return allowRead(commandText, "Input redirection targets a workspace path.");
+  return allowRead(commandText, "Input redirection targets an allowed path.");
 }
 
 function decideEnvironment(commandText: string, env: string[]): ShellDecision {
@@ -212,54 +229,42 @@ function decideEnvironment(commandText: string, env: string[]): ShellDecision {
   return allowRead(commandText, "Allowed safe environment assignment.");
 }
 
-function decideSimpleCommand(commandText: string, argv: string[], workspaceRoot: string, trustedDirs: string[], operatorBefore?: Segment["operatorBefore"]): ShellDecision {
+function decideSimpleCommand(commandText: string, argv: string[], workspaceRoot: string, trustedDirs: string[], rules: GlobalRules, operatorBefore?: Segment["operatorBefore"]): ShellDecision {
   const exe = baseCommand(argv[0]).toLowerCase();
   const args = argv.slice(1);
   const warning = getWarning(exe, args);
-
-  if (isNativeDeleteVerb(argv[0])) return refuse(commandText, "Native delete commands are disabled; use the delete_file tool to move files to the Recycle Bin.", warning);
+  const readWhitelisted = isReadWhitelisted(argv[0], args);
 
   if (operatorBefore && (operatorBefore === "&&" || operatorBefore === "||" || operatorBefore === ";") && exe === "cd") {
     return confirm(commandText, "Changing directories inside shell command chains requires confirmation.");
   }
+  if (isNativeDeleteVerb(argv[0])) return refuse(commandText, "Native delete commands are disabled; use the delete_file tool to move files to the Recycle Bin.", warning);
   if (SHELLS.has(exe)) return refuse(commandText, "Nested shell wrappers are not allowed inside bash commands.", warning);
   if (isInlineCodeExecution(exe, args)) return refuse(commandText, "Inline code execution is not allowed in bash commands.", warning);
-  if (touchesUnsafePath(argv, workspaceRoot, trustedDirs)) return refuse(commandText, "Command targets a system path or path outside the workspace.", warning);
-  if (isGlobalInstall(exe, args)) return refuse(commandText, "Global dependency installs are not allowed.", warning);
+  if (isDeniedCommand(argv[0], rules)) return refuse(commandText, "Command is banned by the global rules file (rules.md).", warning);
+  if (touchesUnsafePath(argv, workspaceRoot, trustedDirs, readWhitelisted, rules)) return refuse(commandText, "Command targets a system path or path outside the workspace.", warning);
   if ((exe === "curl" || exe === "wget") && looksLikeDownloadAndExecute(args)) return refuse(commandText, "Download-and-execute patterns are not allowed.", warning);
-  if (exe === "git" && args[0] === "push") return confirm(commandText, "git push requires confirmation.", "This command may publish commits to a remote repository.");
-  if (exe === "git" && args[0] === "reset" && args.includes("--hard")) return confirm(commandText, "git reset --hard requires confirmation.", warning, "destructive");
-  if (exe === "git" && args[0] === "clean" && args.some(isForceFlag)) return confirm(commandText, "git clean with force requires confirmation.", warning, "destructive");
 
-  if (exe === "rm") return confirm(commandText, "Deleting workspace files requires confirmation.", warning, "destructive");
-  if (exe === "git" && ["commit", "checkout", "switch", "reset", "restore"].includes(args[0] ?? "")) return confirm(commandText, "This git command may modify workspace state.", warning);
-  if (isWorkspaceInstall(exe, args)) return confirm(commandText, "Installing dependencies modifies the workspace.", warning);
-  if (WRITE_COMMANDS.has(exe) || args.some(arg => arg === "--write" || arg === "--fix" || arg === "--fix-type")) return confirm(commandText, "This command may modify workspace files.", warning);
-
-  const classification = classifyAllowed(exe, args);
-  if (classification) return { action: "allow", reason: "Allowed safe bash read/test command.", classification, commandText };
-
+  const classification = classifyCommand(argv[0], args);
+  if (classification === "system") {
+    return confirm(commandText, "This command can affect the whole machine or is irreversible, so it always requires confirmation.", warning, "system");
+  }
+  if (classification === "read" || classification === "test") {
+    return { action: "allow", reason: "Allowed safe bash read/test command.", classification, commandText };
+  }
+  if (classification === "write") {
+    return confirm(commandText, "This command may modify workspace files or installed packages.", warning, "write");
+  }
   return confirm(commandText, "Unknown bash command requires confirmation.", warning);
 }
 
-function classifyAllowed(exe: string, args: string[]): "read" | "test" | undefined {
-  if (exe === "git" && ["status", "diff", "log", "show"].includes(args[0] ?? "")) return "read";
-  if (exe === "bun" && args[0] === "test") return "test";
-  if (exe === "bun" && args[0] === "--version") return "read";
-  if (exe === "bun" && args[0] === "run" && ["test", "typecheck", "check"].includes(args[1] ?? "")) return args[1] === "test" ? "test" : "read";
-  if (exe === "npm" && args[0] === "test") return "test";
-  if (exe === "node" && args[0] === "--version") return "read";
-  if (READ_COMMANDS.has(exe)) return "read";
-  return undefined;
-}
-
-function touchesUnsafePath(argv: string[], workspaceRoot: string, trustedDirs: string[]): boolean {
+function touchesUnsafePath(argv: string[], workspaceRoot: string, trustedDirs: string[], readAllowed: boolean, rules: GlobalRules): boolean {
   const exe = baseCommand(argv[0]).toLowerCase();
-  return extractPathArgs(exe, argv.slice(1)).some(arg => isUnsafePathToken(arg, workspaceRoot, trustedDirs));
+  return extractPathArgs(exe, argv.slice(1)).some(arg => isUnsafePathToken(arg, workspaceRoot, trustedDirs, readAllowed, rules));
 }
 
 function extractPathArgs(exe: string, args: string[]): string[] {
-  if (exe === "rm" || exe === "rmdir" || exe === "mkdir" || exe === "touch" || exe === "cat" || exe === "head" || exe === "tail" || exe === "wc" || exe === "file" || exe === "stat") return extractPositionalArgs(args);
+  if (exe === "mkdir" || exe === "touch" || exe === "cat" || exe === "head" || exe === "tail" || exe === "wc" || exe === "file" || exe === "stat") return extractPositionalArgs(args);
   if (exe === "cp" || exe === "mv") return extractPositionalArgs(args);
   if (exe === "rg" || exe === "grep" || exe === "find") return extractPositionalArgs(args).filter(arg => !looksLikeSearchPattern(arg));
   if (exe === "git") return extractGitPathArgs(args);
@@ -285,28 +290,29 @@ function extractPositionalArgs(args: string[]): string[] {
 
 function extractGitPathArgs(args: string[]): string[] {
   const subcommand = args[0];
-  if (!subcommand) return [];
+  if (!subcommand || !["checkout", "restore", "reset"].includes(subcommand)) return [];
   const dashDash = args.indexOf("--");
   if (dashDash >= 0) return args.slice(dashDash + 1);
   if (subcommand === "restore") return extractPositionalArgs(args.slice(1));
   return [];
 }
 
-function isUnsafePathToken(value: string, workspaceRoot: string, trustedDirs: string[]): boolean {
+function isUnsafePathToken(value: string, workspaceRoot: string, trustedDirs: string[], readAllowed: boolean, rules: GlobalRules): boolean {
   if (!isPathLike(value)) return false;
   const normalized = normalizeShellPath(value);
   const lower = normalized.toLowerCase();
   if (normalized.startsWith("\\\\") || normalized.startsWith("//")) return true;
-  if (SYSTEM_PATH_MARKERS.some(marker => lower === marker || lower.startsWith(`${marker}/`) || lower.startsWith(`${marker}\\`))) return true;
 
   const candidate = isAbsolute(normalized) ? resolve(normalized) : resolve(workspaceRoot, normalized);
+  if (readAllowed) return isDeniedRead(candidate, rules);
+  if (SYSTEM_PATH_MARKERS.some(marker => lower === marker || lower.startsWith(`${marker}/`) || lower.startsWith(`${marker}\\`))) return true;
   try {
     assertInsideWorkspace(workspaceRoot, candidate);
-    return false;
   } catch {
     if (isInsideAnyRoot(trustedDirs, candidate)) return false;
     return true;
   }
+  return isDeniedWrite(candidate, rules);
 }
 
 function normalizeShellPath(value: string): string {
@@ -331,18 +337,6 @@ function hasUnsupportedShellSyntax(command: string): boolean {
   return command.includes("<<") || command.includes("<(") || command.includes(">(") || /\b(for|while|until|if|case|function)\b/.test(command) || command.includes("(){") || command.includes("() {");
 }
 
-function isGlobalInstall(exe: string, args: string[]): boolean {
-  if ((exe === "npm" || exe === "pnpm") && ["install", "i", "add"].includes(args[0] ?? "") && args.includes("-g")) return true;
-  if (exe === "bun" && args[0] === "add" && args.includes("-g")) return true;
-  return exe === "yarn" && args[0] === "global" && args[1] === "add";
-}
-
-function isWorkspaceInstall(exe: string, args: string[]): boolean {
-  if (exe === "bun" && ["install", "add"].includes(args[0] ?? "")) return true;
-  if ((exe === "npm" || exe === "pnpm") && ["install", "i", "add"].includes(args[0] ?? "")) return true;
-  return exe === "yarn" && ["install", "add"].includes(args[0] ?? "");
-}
-
 function isInlineCodeExecution(exe: string, args: string[]): boolean {
   if ((exe === "node" || exe === "bun") && args.includes("-e")) return true;
   if ((exe === "python" || exe === "python3" || exe === "py") && args.includes("-c")) return true;
@@ -353,14 +347,6 @@ function isInlineCodeExecution(exe: string, args: string[]): boolean {
 
 function looksLikeDownloadAndExecute(args: string[]): boolean {
   return args.some(arg => SHELLS.has(baseCommand(arg).toLowerCase()));
-}
-
-function isRecursiveFlag(arg: string): boolean {
-  return arg === "--recursive" || (/^-[^-]/.test(arg) && arg.includes("r"));
-}
-
-function isForceFlag(arg: string): boolean {
-  return arg === "--force" || (/^-[^-]/.test(arg) && arg.includes("f"));
 }
 
 function getWarning(exe: string, args: string[]): string | undefined {
@@ -377,6 +363,14 @@ function getWarning(exe: string, args: string[]): string | undefined {
   return undefined;
 }
 
+function isForceFlag(arg: string): boolean {
+  return arg === "--force" || (/^-[^-]/.test(arg) && arg.includes("f"));
+}
+
+function isRecursiveFlag(arg: string): boolean {
+  return arg === "--recursive" || (/^-[^-]/.test(arg) && arg.includes("r"));
+}
+
 function baseCommand(command: string): string {
   return command.replace(/\\/g, "/").split("/").pop() ?? command;
 }
@@ -385,7 +379,7 @@ function allowRead(commandText: string, reason: string): ShellDecision {
   return { action: "allow", reason, classification: "read", commandText };
 }
 
-function confirm(commandText: string, reason: string, warning?: string, classification: "unknown" | "write" | "destructive" = "unknown"): ShellDecision {
+function confirm(commandText: string, reason: string, warning?: string, classification: "unknown" | "write" | "system" = "unknown"): ShellDecision {
   return { action: "confirm", reason, classification, warning, commandText };
 }
 

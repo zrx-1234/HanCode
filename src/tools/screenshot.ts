@@ -52,9 +52,10 @@ export async function executeScreenshot(
   }
 
   // Screenshots read everything on all screens (including other apps), so they
-  // are privacy-sensitive: confirm in safe/normal mode, auto-approve in super.
+  // are privacy-sensitive: confirm in safe/normal mode, auto-approve in super
+  // (classified "read" — no machine state is modified).
   const decision = applyPermissionMode(
-    { action: "confirm", reason: "Capture the contents of all screens" },
+    { action: "confirm", reason: "Capture the contents of all screens", classification: "read" },
     ctx.permissionMode,
   );
   if (decision.action === "confirm") {
