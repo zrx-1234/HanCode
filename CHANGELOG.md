@@ -11,10 +11,14 @@
 
 - **一般对话模式（chat mode）**：不指定运行目录即可直接使用（CLI 启动时直接回车、
   桌面端打开即用）。只读助手：读整机文件、联网检索、子 Agent、只读命令、持久记忆；
-  不能创建/修改/删除文件。会话记录与审计落在用户数据目录（`%APPDATA%\hancode\`，
-  可用 `HANCODE_DATA_DIR` 覆盖）。CLI 用 `/workspace <路径>`、桌面端用顶栏「绑定
-  运行目录」按钮在中途选定目录：当前对话**追加**到目标目录 `.hancode/conversation.jsonl`
-  已有历史之后（不覆盖），会话无缝升级为工作区模式。
+  不能创建/修改/删除文件。审计落在用户数据目录（`%APPDATA%\hancode\`，可用
+  `HANCODE_DATA_DIR` 覆盖）。CLI 用 `/workspace <路径>`、桌面端用顶栏「绑定运行
+  目录」按钮在中途选定目录：**同一会话**继续并升级为工作区模式。
+- **会话归档 + 历史浏览器**：每次打开都是空会话（不再自动载入共享历史）。一次会话
+  （打开/新对话/恢复 → 关闭/切换工作区/新对话）存为独立文件对
+  `dataDir/sessions/<id>.jsonl` + `<id>.meta.json`，一般与工作区会话同库。桌面顶栏
+  「历史会话」按钮列出历史（标题/模式/工作区/时间/条数），点「继续」恢复并写回原
+  文件；CLI `/sessions`、`/resume <id>`。旧共享一般聊天首次运行导入为 legacy 会话。
 - **全局规则文件 `rules.md`**：用户手动维护的 deny 清单（`[deny_read]` /
   `[deny_write]` / `[deny_command]`，支持路径前缀与 glob），HanCode 永远只读不写
   （代码层面硬性保护，规则文件与 `hancode.config.json` 任何工具都改不了）。首次
@@ -41,9 +45,9 @@
   pre-commit 钩子 `scripts/git-hooks/pre-commit`，每次提交自动更新 `package.json`
   末位版本并随提交入库；用 `git config core.hooksPath scripts/git-hooks` 启用。
   安装包文件名随版本号变化。
-- **绑定目录改为追加**：`workspace.attach` / `/workspace` 不再覆盖目标工作区的
-  既有会话记录，而是把当前对话追加在其后（`appendSessionHistory`），并让内存会话
-  采用合并结果，避免后续保存冲掉旧记录；桌面端绑定后回放合并历史。
+- **会话模型取代单文件历史**：废弃共享 `conversation.jsonl` 自动恢复与
+  `appendSessionHistory`（绑定追加），改为按会话归档（见「会话归档 + 历史浏览器」）。
+  绑定目录不再合并/覆盖任何旧文件，旧工作区记录各自作为独立历史会话保留。
 
 - **内置技能 `paperbanana`（论文配图生成）**：输入论文方法章节文字与图注，多智能体
   流水线（规划→风格化→可视化→评审迭代）产出出版级学术示意图与统计图。与 vendored
