@@ -35,6 +35,8 @@ type ConfirmationState = {
 };
 
 type WorkspaceInfo = {
+  /** "chat" = general chat mode (no workspace, read-only); "workspace" = directory selected. */
+  mode?: "chat" | "workspace";
   workspaceRoot?: string;
   model?: string;
   baseURL?: string;
@@ -155,6 +157,8 @@ const dictionary = {
   zh: {
     selectWorkspace: "请选择工作区开始",
     pickWorkspace: "选择工作区",
+    attachWorkspace: "绑定运行目录（保留当前对话）",
+    chatMode: "一般对话模式（只读）",
     openInExplorer: "在文件管理器中打开",
     model: "模型",
     effort: "深度",
@@ -233,6 +237,8 @@ const dictionary = {
   en: {
     selectWorkspace: "Select a workspace to begin",
     pickWorkspace: "Pick Workspace",
+    attachWorkspace: "Attach Workspace (keep conversation)",
+    chatMode: "General chat (read-only)",
     openInExplorer: "Open in Explorer",
     model: "Model",
     effort: "Effort",
@@ -354,6 +360,16 @@ export default function App() {
     return window.hancode.onAgentEvent(handleAgentEvent);
   }, []);
 
+  // The sidecar boots in general chat mode: fetch its state so the composer is
+  // usable immediately and any persisted chat history is replayed.
+  useEffect(() => {
+    void window.hancode.getWorkspaceInfo().then(info => {
+      const workspace = info as WorkspaceInfo;
+      setWorkspaceInfo(workspace);
+      setMessages(historyToMessages(workspace.history));
+    }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     localStorage.setItem("hancode.locale", locale);
   }, [locale]);
@@ -414,6 +430,22 @@ export default function App() {
       setWorkspaceInfo(info);
       // Replay the persisted conversation so previous records stay visible.
       setMessages(historyToMessages(info.history));
+      await window.hancode.setPermissionMode(permissionMode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Selects a running directory mid-conversation: the chat continues there with write access. */
+  async function attachWorkspace() {
+    const picked = await window.hancode.pickWorkspace();
+    if (!picked) return;
+    setError("");
+    try {
+      const info = await window.hancode.attachWorkspace(picked) as WorkspaceInfo;
+      setWorkspaceInfo(info);
+      setWorkspacePath(info.workspaceRoot ?? "");
+      // Keep the live conversation bubbles — the session continues, not resets.
       await window.hancode.setPermissionMode(permissionMode);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -838,7 +870,10 @@ export default function App() {
         <button className="icon-button" onClick={() => void pickWorkspace()} title={t("pickWorkspace")} aria-label={t("pickWorkspace")}>
           <FolderIcon />
         </button>
-        {workspaceInfo && <span className="workspace-dot" title={workspaceInfo.workspaceRoot} aria-hidden="true" />}
+        <button className="icon-button" onClick={() => void attachWorkspace()} title={t("attachWorkspace")} aria-label={t("attachWorkspace")}>
+          <PinIcon />
+        </button>
+        {workspaceInfo && <span className="workspace-dot" title={workspaceInfo.workspaceRoot ?? t("chatMode")} aria-hidden="true" />}
         <input
           className="workspace-input"
           value={workspacePath}
@@ -846,7 +881,7 @@ export default function App() {
           onKeyDown={event => { if (event.key === "Enter") void openWorkspace(); }}
           placeholder={t("selectWorkspace")}
           spellCheck={false}
-          title={workspaceInfo?.workspaceRoot}
+          title={workspaceInfo?.workspaceRoot ?? t("chatMode")}
         />
         <select className="ghost-select" value={permissionMode} onChange={event => setPermissionMode(event.target.value as PermissionMode)} title={t("permission")} aria-label={t("permission")}>
           <option value="safe">{t("safeMode")}</option>
@@ -1313,6 +1348,15 @@ function FolderIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M1.5 3.75c0-.69.56-1.25 1.25-1.25h3.03l1.5 2h6.47c.69 0 1.25.56 1.25 1.25v6.5c0 .69-.56 1.25-1.25 1.25h-11A1.25 1.25 0 0 1 1.5 12.25v-8.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** "Attach workspace" action: pin the conversation to a running directory. */
+function PinIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M9.5 1.5 14.5 6.5l-2.2.55-3.1 3.1.4 2.6-1.4 1.4-2.3-3.4-3.4 2.6-.7-.7 2.6-3.4L1 6.8l1.4-1.4 2.6.4 3.1-3.1L9.5 1.5Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
     </svg>
   );
 }

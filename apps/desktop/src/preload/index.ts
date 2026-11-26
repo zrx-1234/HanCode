@@ -14,6 +14,8 @@ export type SkillSummary = {
 export type HanCodeDesktopApi = {
   pickWorkspace(): Promise<string | null>;
   openWorkspace(path: string): Promise<unknown>;
+  attachWorkspace(path: string): Promise<unknown>;
+  getWorkspaceInfo(): Promise<unknown>;
   showWorkspaceInFolder(path: string): Promise<void>;
   startTask(prompt: string, images?: Array<{ mediaType: string; data: string }>): Promise<{ taskId: string }>;
   stopTask(taskId: string): Promise<void>;
@@ -36,6 +38,8 @@ export type HanCodeDesktopApi = {
 const api: HanCodeDesktopApi = {
   pickWorkspace: () => ipcRenderer.invoke("workspace:pick"),
   openWorkspace: path => ipcRenderer.invoke("workspace:open", path),
+  attachWorkspace: path => ipcRenderer.invoke("workspace:attach", path),
+  getWorkspaceInfo: () => ipcRenderer.invoke("workspace:info"),
   showWorkspaceInFolder: path => ipcRenderer.invoke("workspace:show-in-folder", path),
   startTask: (prompt, images) => ipcRenderer.invoke("task:start", prompt, images),
   stopTask: taskId => ipcRenderer.invoke("task:stop", taskId),

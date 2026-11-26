@@ -102,6 +102,16 @@ function registerIpc(): void {
     return info;
   });
 
+  ipcMain.handle("workspace:attach", async (_event, workspacePath: string) => {
+    const info = await sidecar.attachWorkspace(workspacePath) as { workspaceRoot?: string };
+    imageWorkspaceRoot = info.workspaceRoot;
+    return info;
+  });
+
+  ipcMain.handle("workspace:info", async () => {
+    return await sidecar.getWorkspaceInfo();
+  });
+
   ipcMain.handle("workspace:show-in-folder", async (_event, workspacePath: string) => {
     await shell.openPath(workspacePath);
   });

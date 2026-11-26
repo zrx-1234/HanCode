@@ -39,6 +39,16 @@ export class SidecarClient {
     return await this.request({ type: "workspace.open", workspacePath });
   }
 
+  /** Selects a running directory mid-conversation (chat → workspace, history carried over). */
+  async attachWorkspace(workspacePath: string): Promise<unknown> {
+    return await this.request({ type: "workspace.attach", workspacePath });
+  }
+
+  /** Current workspace info without changing anything (chat state at startup). */
+  async getWorkspaceInfo(): Promise<unknown> {
+    return await this.request({ type: "workspace.info" });
+  }
+
   async startTask(taskId: string, prompt: string, images?: Array<{ mediaType: string; data: string }>): Promise<unknown> {
     return await this.request({ type: "task.start", taskId, prompt, images });
   }

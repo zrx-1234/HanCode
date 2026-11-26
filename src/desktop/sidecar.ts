@@ -4,19 +4,22 @@ import Anthropic from "@anthropic-ai/sdk";
 import { buildSystemPrompt } from "../agent/prompt";
 import { runAgent } from "../agent/loop";
 import { createAgentSession } from "../agent/types";
-import type { AgentEvent, AgentSession, ConfirmationRequest, PermissionMode } from "../agent/types";
-import { getConfigPath, loadConfig, readRawConfig, writeConfig } from "../config";
+import type { AgentEvent, AgentMode, AgentSession, ConfirmationRequest, PermissionMode } from "../agent/types";
+import { getConfigPath, getDataDir, loadConfig, readRawConfig, writeConfig } from "../config";
 import { activateProfile, deleteProfile, listProfiles, saveProfile } from "../profiles";
 import { saveDisabledSkills } from "../skills/state";
 import { getSkillRegistry } from "../skills/registry";
 import { buildUserContent } from "./sidecarContent";
 import type { ImageAttachment } from "./sidecarContent";
 import { clearSessionHistory, loadSessionHistory, saveSessionHistory } from "../sessionHistory";
+import { seedRulesFile } from "../security/rules";
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 type SidecarCommand =
   | { id: string; type: "workspace.open"; workspacePath: string }
+  | { id: string; type: "workspace.attach"; workspacePath: string }
+  | { id: string; type: "workspace.info" }
   | { id: string; type: "task.start"; taskId: string; prompt: string; images?: ImageAttachment[] }
   | { id: string; type: "task.stop"; taskId: string }
   | { id: string; type: "session.clear" }
@@ -37,16 +40,41 @@ type WorkspaceState = {
   system: string;
   session: AgentSession;
   permissionMode: PermissionMode;
+  mode: AgentMode;
 };
 
 type PendingConfirmation = {
   resolve: (allowed: boolean) => void;
 };
 
-let workspace: WorkspaceState | undefined;
+let workspace: WorkspaceState;
 let activeTask: { taskId: string; controller: AbortController } | undefined;
 const pendingConfirmations = new Map<string, PendingConfirmation>();
 let pendingPermissionMode: PermissionMode = "normal";
+
+/**
+ * The sidecar always has a usable state: before any directory is opened it runs
+ * in general chat mode (read-only assistant, conversation under the data dir).
+ */
+function createChatWorkspace(): WorkspaceState {
+  const config = loadConfig(".");
+  const session = createAgentSession();
+  session.messages.push(...loadSessionHistory(getDataDir()));
+  return {
+    config,
+    // System prompt is a frozen snapshot per task sequence — memory edits
+    // mid-session land on disk and enter the prompt from the next task.
+    system: buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, "chat"),
+    session,
+    permissionMode: pendingPermissionMode,
+    mode: "chat",
+  };
+}
+
+// First run seeds the global rules file (never touched again by HanCode), then
+// boot straight into general chat mode so tasks work without opening a folder.
+seedRulesFile();
+workspace = createChatWorkspace();
 
 for await (const line of rl) {
   const trimmed = line.trim();
@@ -73,15 +101,32 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
           config,
           // System prompt is a frozen snapshot per task sequence — memory edits
           // mid-session land on disk and enter the prompt from the next task.
-          system: buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }),
+          system: buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, "workspace"),
           session,
           permissionMode: pendingPermissionMode,
+          mode: "workspace",
         };
         sendResponse(command.id, true, workspaceInfo(workspace));
         return;
       }
+      case "workspace.attach": {
+        if (activeTask) throw new Error("Stop the running task before attaching a workspace.");
+        // Select a running directory mid-conversation: the current chat is
+        // written into the target workspace metadata and continues there with
+        // write access.
+        const config = loadConfig(command.workspacePath);
+        saveSessionHistory(config.workspaceRoot, workspace.session.messages);
+        workspace.config = config;
+        workspace.mode = "workspace";
+        workspace.system = buildSystemPrompt(config.workspaceRoot, config.memory, { inlineImages: true }, "workspace");
+        sendResponse(command.id, true, workspaceInfo(workspace));
+        return;
+      }
+      case "workspace.info": {
+        sendResponse(command.id, true, workspaceInfo(workspace));
+        return;
+      }
       case "task.start": {
-        if (!workspace) throw new Error("Open a workspace before starting a task.");
         if (activeTask) throw new Error("A task is already running.");
         // Validate attachments up front so bad input fails this command
         // (error response to the UI) instead of surfacing as a mid-task error.
@@ -105,10 +150,9 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         return;
       }
       case "session.clear": {
-        if (!workspace) throw new Error("Open a workspace before clearing the session.");
         if (activeTask) throw new Error("Stop the running task before starting a new conversation.");
         workspace.session = createAgentSession();
-        clearSessionHistory(workspace.config.workspaceRoot);
+        clearSessionHistory(historyRoot(workspace));
         sendResponse(command.id, true, workspaceInfo(workspace));
         return;
       }
@@ -184,9 +228,7 @@ async function handleCommand(command: SidecarCommand): Promise<void> {
         // task's ctx and prompt are already snapshotted).
         await saveDisabledSkills(command.disabled);
         getSkillRegistry().setDisabled(new Set(command.disabled));
-        if (workspace) {
-          workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true });
-        }
+        workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true }, workspace.mode);
         sendResponse(command.id, true, { skills: skillSummaries() });
         return;
       }
@@ -217,15 +259,20 @@ function skillSummaries(): Array<Record<string, unknown>> {
 
 /** Reloads the effective config and rebuilds the frozen system prompt (memory included). */
 function reloadWorkspaceConfig(): void {
-  if (!workspace) return;
   workspace.config = loadConfig(workspace.config.workspaceRoot);
-  workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true });
+  workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true }, workspace.mode);
+}
+
+/** Conversation persistence root: the workspace, or the data dir in chat mode. */
+function historyRoot(state: WorkspaceState): string {
+  return state.mode === "chat" ? getDataDir() : state.config.workspaceRoot;
 }
 
 function workspaceInfo(state: WorkspaceState) {
   const { config } = state;
   return {
-    workspaceRoot: config.workspaceRoot,
+    mode: state.mode,
+    workspaceRoot: state.mode === "workspace" ? config.workspaceRoot : undefined,
     model: config.model,
     baseURL: config.baseURL,
     effort: config.effort,
@@ -238,13 +285,14 @@ function workspaceInfo(state: WorkspaceState) {
 }
 
 async function runTask(taskId: string, prompt: string | ReturnType<typeof buildUserContent>, controller: AbortController): Promise<void> {
-  if (!workspace) throw new Error("Workspace is not open.");
   const current = workspace;
   try {
     await runAgent({
       taskId,
       prompt,
       workspaceRoot: current.config.workspaceRoot,
+      mode: current.mode,
+      dataDir: getDataDir(),
       apiKey: current.config.apiKey,
       model: current.config.model,
       baseURL: current.config.baseURL,
@@ -288,8 +336,9 @@ async function runTask(taskId: string, prompt: string | ReturnType<typeof buildU
     if (activeTask?.taskId === taskId) activeTask = undefined;
     resolveAllConfirmations(false);
     // Persist the conversation (context + display) after every task end,
-    // whether it completed, stopped, or errored.
-    saveSessionHistory(current.config.workspaceRoot, current.session.messages);
+    // whether it completed, stopped, or errored. In chat mode it lives under
+    // the data dir; workspace mode keeps it in the workspace metadata.
+    saveSessionHistory(historyRoot(current), current.session.messages);
     // Post-task memory review: distill durable facts from this task into the
     // persistent memory. Best-effort and silent on failure — a review problem
     // must never surface as a task error. Skipped when aborted (the task was
@@ -302,9 +351,7 @@ async function runTask(taskId: string, prompt: string | ReturnType<typeof buildU
       }
       // The review may have edited memory; rebuild the frozen prompt so the
       // next task starts with the updated snapshot.
-      if (workspace) {
-        workspace.system = buildSystemPrompt(current.config.workspaceRoot, current.config.memory, { inlineImages: true });
-      }
+      workspace.system = buildSystemPrompt(workspace.config.workspaceRoot, workspace.config.memory, { inlineImages: true }, workspace.mode);
     }
   }
 }
