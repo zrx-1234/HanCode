@@ -448,3 +448,19 @@ HanCode 做了这些限制：
 bun run typecheck
 bun test
 ```
+
+## 版本号约定
+
+版本号采用 `1.0.N`，其中 **N = 自 `v1.0.0` 发布标签以来的提交数**（含当前提交）。
+仓库内置一个 pre-commit 钩子 [scripts/git-hooks/pre-commit](scripts/git-hooks/pre-commit)，
+每次 `git commit` 时自动把 `package.json` 的末位版本更新为该计数并一并提交，
+因此版本号随提交单调递增、且始终与 `git rev-list --count v1.0.0..HEAD` 一致。
+
+启用钩子（克隆后执行一次）：
+
+```bash
+git config core.hooksPath scripts/git-hooks
+```
+
+钩子永不阻塞提交：标签/文件缺失或计算失败时仅跳过本次更新。打包产物
+（`bun run desktop:dist`）的文件名随版本号变化，如 `HanCode-1.0.48-x64-setup.exe`。

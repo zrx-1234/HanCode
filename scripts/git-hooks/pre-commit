@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# pre-commit: keep the package.json patch version equal to the number of commits
+# since the v1.0.0 release tag. The commit being created is counted, so after the
+# commit lands, `version` always matches `git rev-list --count v1.0.0..HEAD`.
+#
+# Enable with:  git config core.hooksPath scripts/git-hooks
+#
+# This hook never blocks a commit: if anything is missing or fails it simply
+# skips the bump and exits 0.
+
+BASE_TAG="v1.0.0"
+PKG="package.json"
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+git rev-parse -q --verify "refs/tags/${BASE_TAG}" >/dev/null 2>&1 || exit 0
+[ -f "$PKG" ] || exit 0
+
+count=$(git rev-list --count "${BASE_TAG}..HEAD" 2>/dev/null) || exit 0
+[ -n "$count" ] || exit 0
+version="1.0.$((count + 1))"
+
+current=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PKG" | head -n 1)
+[ -n "$current" ] || exit 0
+[ "$current" = "$version" ] && exit 0
+
+sed -i "s/^\([[:space:]]*\"version\"[[:space:]]*:[[:space:]]*\"\)[^\"]*\(\".*\)\$/\1${version}\2/" "$PKG" || exit 0
+git add "$PKG" >/dev/null 2>&1 || exit 0
+exit 0
