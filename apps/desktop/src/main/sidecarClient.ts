@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AgentEvent } from "../../../../src/agent/types";
+import type { SessionMeta } from "../../../../src/sessions";
 
 export type SidecarResponse = {
   type: "response";
@@ -47,6 +48,21 @@ export class SidecarClient {
   /** Current workspace info without changing anything (chat state at startup). */
   async getWorkspaceInfo(): Promise<unknown> {
     return await this.request({ type: "workspace.info" });
+  }
+
+  /** Archived sessions, most recently updated first. */
+  async listSessions(): Promise<{ sessions: SessionMeta[] }> {
+    return await this.request({ type: "session.list" }) as { sessions: SessionMeta[] };
+  }
+
+  /** Continue a past session; returns the refreshed workspace info. */
+  async resumeSession(sessionId: string): Promise<unknown> {
+    return await this.request({ type: "session.resume", sessionId });
+  }
+
+  /** Flush + close the current session, then exit the sidecar. */
+  async shutdown(): Promise<unknown> {
+    return await this.request({ type: "shutdown" });
   }
 
   async startTask(taskId: string, prompt: string, images?: Array<{ mediaType: string; data: string }>): Promise<unknown> {

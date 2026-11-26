@@ -61,7 +61,10 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("window-all-closed", () => {
+app.on("window-all-closed", async () => {
+  // Let the sidecar flush + close the current session before it is killed, so
+  // the archive reflects the work done up to window close.
+  await sidecar.shutdown().catch(() => {});
   sidecar.dispose();
   if (process.platform !== "darwin") app.quit();
 });
@@ -110,6 +113,16 @@ function registerIpc(): void {
 
   ipcMain.handle("workspace:info", async () => {
     return await sidecar.getWorkspaceInfo();
+  });
+
+  ipcMain.handle("session:list", async () => {
+    return await sidecar.listSessions();
+  });
+
+  ipcMain.handle("session:resume", async (_event, sessionId: string) => {
+    const info = await sidecar.resumeSession(sessionId) as { workspaceRoot?: string };
+    imageWorkspaceRoot = info.workspaceRoot;
+    return info;
   });
 
   ipcMain.handle("workspace:show-in-folder", async (_event, workspacePath: string) => {

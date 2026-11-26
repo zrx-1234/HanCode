@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { AgentEvent, PermissionMode } from "../../../../src/agent/types";
+import type { SessionMeta } from "../../../../src/sessions";
 
 /** One installed skill as shown in the management UI. */
 export type SkillSummary = {
@@ -16,6 +17,8 @@ export type HanCodeDesktopApi = {
   openWorkspace(path: string): Promise<unknown>;
   attachWorkspace(path: string): Promise<unknown>;
   getWorkspaceInfo(): Promise<unknown>;
+  listSessions(): Promise<{ sessions: SessionMeta[] }>;
+  resumeSession(sessionId: string): Promise<unknown>;
   showWorkspaceInFolder(path: string): Promise<void>;
   startTask(prompt: string, images?: Array<{ mediaType: string; data: string }>): Promise<{ taskId: string }>;
   stopTask(taskId: string): Promise<void>;
@@ -40,6 +43,8 @@ const api: HanCodeDesktopApi = {
   openWorkspace: path => ipcRenderer.invoke("workspace:open", path),
   attachWorkspace: path => ipcRenderer.invoke("workspace:attach", path),
   getWorkspaceInfo: () => ipcRenderer.invoke("workspace:info"),
+  listSessions: () => ipcRenderer.invoke("session:list"),
+  resumeSession: sessionId => ipcRenderer.invoke("session:resume", sessionId),
   showWorkspaceInFolder: path => ipcRenderer.invoke("workspace:show-in-folder", path),
   startTask: (prompt, images) => ipcRenderer.invoke("task:start", prompt, images),
   stopTask: taskId => ipcRenderer.invoke("task:stop", taskId),

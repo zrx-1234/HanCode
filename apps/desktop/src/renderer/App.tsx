@@ -3,6 +3,7 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import type { AgentEvent, ConfirmationRequest, PermissionMode, UsageTotals } from "../../../../src/agent/types";
+import type { SessionMeta } from "../../../../src/sessions";
 import type { HanCodeDesktopApi } from "../preload";
 import { resolveImageSrc } from "./imageSrc";
 import { IMAGE_PROTOCOL_SCHEME } from "../shared/imageUrl";
@@ -159,6 +160,16 @@ const dictionary = {
     pickWorkspace: "选择工作区",
     attachWorkspace: "绑定运行目录（保留当前对话）",
     chatMode: "一般对话模式（只读）",
+    historySessions: "历史会话",
+    sessionsTitle: "历史工作会话",
+    sessionsHint: "一次会话 = 从打开/切换工作路径到关闭的完整工作。选「继续」回到该会话并接着写。",
+    sessionsEmpty: "暂无历史会话。",
+    sessionsUntitled: "（空会话）",
+    sessionsMessages: "条消息",
+    sessionsResume: "继续",
+    sessionsClose: "关闭",
+    modeChat: "一般",
+    modeWorkspace: "工作区",
     openInExplorer: "在文件管理器中打开",
     model: "模型",
     effort: "深度",
@@ -239,6 +250,16 @@ const dictionary = {
     pickWorkspace: "Pick Workspace",
     attachWorkspace: "Attach Workspace (keep conversation)",
     chatMode: "General chat (read-only)",
+    historySessions: "History",
+    sessionsTitle: "Past work sessions",
+    sessionsHint: "A session is one complete run from open/switch until close. Pick Continue to resume it.",
+    sessionsEmpty: "No saved sessions yet.",
+    sessionsUntitled: "(empty session)",
+    sessionsMessages: "messages",
+    sessionsResume: "Continue",
+    sessionsClose: "Close",
+    modeChat: "chat",
+    modeWorkspace: "workspace",
     openInExplorer: "Open in Explorer",
     model: "Model",
     effort: "Effort",
@@ -345,6 +366,8 @@ export default function App() {
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [skillsList, setSkillsList] = useState<SkillSummaryType[]>([]);
   const [skillsError, setSkillsError] = useState("");
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [sessionsList, setSessionsList] = useState<SessionMeta[]>([]);
   const conversationEndRef = useRef<HTMLDivElement | null>(null);
   const conversationBoxRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -447,6 +470,33 @@ export default function App() {
       setWorkspacePath(info.workspaceRoot ?? "");
       // Replay the combined history (target's old records + the carried chat).
       setMessages(historyToMessages(info.history));
+      await window.hancode.setPermissionMode(permissionMode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Open the history browser: list archived sessions (newest first). */
+  async function openSessions() {
+    setError("");
+    try {
+      const { sessions } = await window.hancode.listSessions();
+      setSessionsList(sessions);
+      setSessionsOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Continue a past session: load its messages and keep writing to that file. */
+  async function resumeSession(sessionId: string) {
+    setError("");
+    try {
+      const info = await window.hancode.resumeSession(sessionId) as WorkspaceInfo;
+      setWorkspaceInfo(info);
+      setWorkspacePath(info.workspaceRoot ?? "");
+      setMessages(historyToMessages(info.history));
+      setSessionsOpen(false);
       await window.hancode.setPermissionMode(permissionMode);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -874,6 +924,9 @@ export default function App() {
         <button className="icon-button" onClick={() => void attachWorkspace()} title={t("attachWorkspace")} aria-label={t("attachWorkspace")}>
           <PinIcon />
         </button>
+        <button className="icon-button" onClick={() => void openSessions()} title={t("historySessions")} aria-label={t("historySessions")}>
+          <HistoryIcon />
+        </button>
         {workspaceInfo && <span className="workspace-dot" title={workspaceInfo.workspaceRoot ?? t("chatMode")} aria-hidden="true" />}
         <input
           className="workspace-input"
@@ -1232,6 +1285,37 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {sessionsOpen && (
+        <div className="modal-backdrop">
+          <div className="modal skills-modal">
+            <div className="modal-scroll">
+              <h2>{t("sessionsTitle")}</h2>
+              <p className="settings-hint">{t("sessionsHint")}</p>
+              {sessionsList.length === 0 && <p className="placeholder">{t("sessionsEmpty")}</p>}
+              <ul className="skills-list">
+                {sessionsList.map(session => (
+                  <li key={session.id} className="skill-row">
+                    <label className="skill-info">
+                      <strong>
+                        {session.title || t("sessionsUntitled")}
+                        <span className="skill-tag">{session.mode === "chat" ? t("modeChat") : t("modeWorkspace")}</span>
+                      </strong>
+                      <span className="skill-description">
+                        {session.workspaceRoot ? `${session.workspaceRoot} · ` : ""}{session.messageCount} {t("sessionsMessages")} · {session.updatedAt.replace("T", " ").slice(0, 19)}
+                      </span>
+                    </label>
+                    <button className="primary" onClick={() => void resumeSession(session.id)}>{t("sessionsResume")}</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="modal-actions">
+              <button className="primary" onClick={() => setSessionsOpen(false)}>{t("sessionsClose")}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -1349,6 +1433,17 @@ function FolderIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M1.5 3.75c0-.69.56-1.25 1.25-1.25h3.03l1.5 2h6.47c.69 0 1.25.56 1.25 1.25v6.5c0 .69-.56 1.25-1.25 1.25h-11A1.25 1.25 0 0 1 1.5 12.25v-8.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** "History sessions" action: browse and resume past work sessions. */
+function HistoryIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 4.5V8l2.5 1.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2.5 5.7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M2.5 2.5v3.2h3.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
