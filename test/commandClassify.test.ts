@@ -65,6 +65,8 @@ describe("classifyCommand read whitelist + anti-bypass", () => {
     expect(classifyCommand("tasklist", [])).toBe("read");
     expect(classifyCommand("ps", ["aux"])).toBe("read");
     expect(classifyCommand("find", ["src", "-name", "*.ts"])).toBe("read");
+    expect(classifyCommand("echo", ["TYPECHECK_OK"])).toBe("read");
+    expect(classifyCommand("printf", ["%s", "ok"])).toBe("read");
   });
 
   test("forbidden flags demote a read verb", () => {
@@ -122,5 +124,32 @@ describe("classifyCommand test / build", () => {
 
   test("unrecognised commands are unknown", () => {
     expect(classifyCommand("frobnicate", ["--all"])).toBe("unknown");
+  });
+});
+
+describe("classifyCommand package runners", () => {
+  test("runner-wrapped verbs classify at least write", () => {
+    expect(classifyCommand("bunx", ["tsc", "--noEmit"])).toBe("write");
+    expect(classifyCommand("npx", ["tsc", "--noEmit", "--strict"])).toBe("write");
+    expect(classifyCommand("npx", ["-y", "tsc"])).toBe("write");
+    expect(classifyCommand("pnpx", ["tsc"])).toBe("write");
+    expect(classifyCommand("bun", ["x", "tsc"])).toBe("write");
+    expect(classifyCommand("npm", ["exec", "tsc"])).toBe("write");
+    expect(classifyCommand("pnpm", ["dlx", "tsc"])).toBe("write");
+    expect(classifyCommand("yarn", ["dlx", "tsc"])).toBe("write");
+    // The wrapped verb is unrecognised, but a runner may still fetch and run
+    // a package from the registry: write, not unknown.
+    expect(classifyCommand("bunx", ["some-tool", "--flag"])).toBe("write");
+  });
+
+  test("wrapped system verbs stay system through the runner", () => {
+    expect(classifyCommand("npx", ["reg", "delete", "HKLM\\X"])).toBe("system");
+    expect(classifyCommand("bunx", ["shutdown", "/s"])).toBe("system");
+  });
+
+  test("ambiguous runner flags fall back to unknown", () => {
+    // `-p <pkg>` consumes a value, so the wrapped verb cannot be located.
+    expect(classifyCommand("npx", ["-p", "typescript", "tsc"])).toBe("unknown");
+    expect(classifyCommand("bunx", ["--bun", "vite", "dev"])).toBe("unknown");
   });
 });

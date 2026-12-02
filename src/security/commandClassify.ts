@@ -55,6 +55,9 @@ const READ_VERBS = new Set([
   // files
   "pwd", "ls", "cat", "head", "tail", "wc", "file", "stat", "du",
   "grep", "rg", "diff", "cmp", "cut", "sort", "uniq",
+  // stdout-only shell verbs (file writes only happen via redirection, which
+  // the shell policy classifies separately)
+  "echo", "printf",
   // system / process
   "ps", "pgrep", "uname", "whoami", "id", "groups", "hostname", "date",
   "env", "printenv", "df", "free", "lsblk", "lscpu", "who", "w", "uptime",
@@ -247,6 +250,43 @@ function isBuildCommand(exe: string, args: string[]): boolean {
   return false;
 }
 
+/* --- package runners: classify the wrapped tool (bunx tsc → tsc) --- */
+const RUNNER_EXES = new Set(["bunx", "npx", "pnpx"]);
+const RUNNER_SUBCOMMANDS: Record<string, string[]> = {
+  bun: ["x"],
+  npm: ["exec", "x"],
+  pnpm: ["dlx"],
+  yarn: ["dlx"],
+};
+/** Runner-only flags we can safely skip when locating the wrapped verb. */
+const RUNNER_SELF_FLAGS = new Set(["-y", "--yes", "-s", "--silent", "--no-install", "--install"]);
+
+/**
+ * Strips a package-runner wrapper (`bunx`/`npx`/`pnpx`/`bun x`/`npm exec`/
+ * `pnpm dlx`/`yarn dlx`) and returns the wrapped exe plus its args. Returns
+ * undefined when the wrapped verb cannot be located reliably (e.g. `-p <pkg>`
+ * takes a value), so the caller falls back to classifying the runner itself.
+ */
+function unwrapRunner(exe: string, args: string[]): { exe: string; args: string[] } | undefined {
+  let inner: string[] | undefined;
+  if (RUNNER_EXES.has(exe)) {
+    inner = args;
+  } else {
+    const subs = RUNNER_SUBCOMMANDS[exe];
+    if (subs?.includes(args[0]?.toLowerCase() ?? "")) inner = args.slice(1);
+  }
+  if (!inner) return undefined;
+
+  let i = 0;
+  while (i < inner.length && inner[i].startsWith("-")) {
+    if (!RUNNER_SELF_FLAGS.has(inner[i])) return undefined;
+    i++;
+  }
+  const wrapped = inner[i];
+  if (!wrapped) return undefined;
+  return { exe: baseCommand(wrapped).toLowerCase(), args: inner.slice(i + 1) };
+}
+
 /* --- public helpers --- */
 
 /** True if `exe` is a read-whitelisted verb usable with `args` (path relaxation gate). */
@@ -275,6 +315,16 @@ function hasForbiddenFlag(exe: string, args: string[]): boolean {
 /** Classifies the command's intrinsic blast-radius; path rules are layered elsewhere. */
 export function classifyCommand(command: string, args: string[]): CommandClass {
   const exe = baseCommand(command).toLowerCase();
+
+  // Package runners may fetch the wrapped package from the registry before
+  // running it (comparable to `npm install`, a write-tier op), so the runner
+  // form never classifies below `write`; a wrapped system verb stays system.
+  const runner = unwrapRunner(exe, args);
+  if (runner) {
+    const wrapped = classifyCommand(runner.exe, runner.args);
+    if (wrapped === "system") return "system";
+    return "write";
+  }
 
   const pm = classifyPackageManager(exe, args);
   if (pm) return pm;

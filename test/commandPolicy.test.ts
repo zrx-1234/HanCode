@@ -42,6 +42,15 @@ describe("decideCommand", () => {
     expect(decision.classification).toBe("write");
   });
 
+  test("package runners confirm as write (wrapped system verbs stay system)", () => {
+    const runner = decideCommand("bunx", ["tsc", "--noEmit"], root);
+    expect(runner.action).toBe("confirm");
+    expect(runner.classification).toBe("write");
+    const wrappedSystem = decideCommand("npx", ["reg", "delete", "HKLM\\X"], root);
+    expect(wrappedSystem.action).toBe("confirm");
+    expect(wrappedSystem.classification).toBe("system");
+  });
+
   test("system-level commands confirm with the system classification", () => {
     for (const [exe, args] of [["diskpart", []], ["setx", ["HC_VAR", "1"]], ["reg", ["delete", "HKLM\\X"]], ["pip", ["uninstall", "requests"]]] as const) {
       const decision = decideCommand(exe, [...args], root);

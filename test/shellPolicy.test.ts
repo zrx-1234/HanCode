@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { decideShellCommand } from "../src/security/shellPolicy";
+import { applyPermissionMode } from "../src/security/permissionMode";
 
 const root = process.cwd();
 
@@ -15,6 +16,7 @@ describe("decideShellCommand", () => {
     expect(decideShellCommand("bun test", root).action).toBe("allow");
     expect(decideShellCommand("bun run typecheck", root).action).toBe("allow");
     expect(decideShellCommand("npm test", root).action).toBe("allow");
+    expect(decideShellCommand("echo TYPECHECK_OK", root).action).toBe("allow");
   });
 
   test("allows read-only pipelines", () => {
@@ -90,5 +92,29 @@ describe("decideShellCommand", () => {
   test("trusted dirs do not exempt system paths", () => {
     const trusted = [resolve(tmpdir(), "hancode-skill-test")];
     expect(decideShellCommand("python3 C:/definitely/not/trusted.py", root, trusted).action).toBe("refuse");
+  });
+
+  test("super mode only keeps system-tier commands behind confirmation", () => {
+    // The real-world chain that used to prompt constantly: read verbs chained
+    // with an unrecognized runner (`bunx`) and an unrecognized `echo`.
+    const chained =
+      'head -8 packages/protocol/package.json && grep -c "export type" packages/protocol/src/index.ts && ' +
+      "bunx tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler packages/protocol/src/index.ts && " +
+      "echo TYPECHECK_OK";
+    const policy = decideShellCommand(chained, root);
+    // With the runner and echo now classified, the chain is a write-tier
+    // confirmation in normal mode and auto-approved in super mode.
+    expect(policy.action).toBe("confirm");
+    expect(policy.classification).toBe("write");
+    expect(applyPermissionMode(policy, "super").action).toBe("allow");
+
+    // Machine-level and irreversible operations still ask, even in super mode.
+    const system = decideShellCommand("git reset --hard", root);
+    expect(applyPermissionMode(system, "super").action).toBe("confirm");
+    expect(applyPermissionMode(system, "super").classification).toBe("system");
+
+    // The hard refusal layer is unaffected by permission mode.
+    expect(applyPermissionMode(decideShellCommand("rm file.txt", root), "super").action).toBe("refuse");
+    expect(applyPermissionMode(decideShellCommand("rm ../outside.txt", root), "super").action).toBe("refuse");
   });
 });

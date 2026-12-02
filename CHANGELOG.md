@@ -123,6 +123,16 @@
 
 ### 修复
 
+- **`echo` 与包运行器（`bunx`/`npx` 等）不再误判为 unknown 档**：命令按动词
+  逐段分类，但 `echo`/`printf` 不在只读白名单、`bunx`/`npx` 不在任何分类表，
+  导致 `head && grep && bunx tsc && echo OK` 这类高频链整条落入 unknown 档
+  强制确认。现在：`echo`/`printf` 归入 `read` 档（只写 stdout，重定向另由
+  重定向规则拦截）；`bunx`/`npx`/`pnpx`/`bun x`/`npm exec`/`pnpm dlx`/
+  `yarn dlx` 识别为包运行器，按被包装的动词重新分类且**不低于 `write` 档**
+  （运行器可能从 registry 拉包执行，与 `npm install` 的 write 档一致；被包装
+  动词为 `system` 档则透传 `system`；带 `-p <pkg>` 等无法可靠定位被包装动词的
+  flag 时维持 `unknown` 不放水）。normal 模式下这类链从"每次必弹窗"变为
+  write 档一次确认，审计理由也更准确。
 - **第三方 Anthropic 兼容网关 400 InvalidParameter**：主循环此前固定发送
   `thinking: {type: "adaptive"}`（官方 4.6+ 模型语法），火山方舟等兼容网关
   不认识该写法，每个请求都被 `400 InvalidParameter` 拒绝。新增
