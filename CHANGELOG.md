@@ -41,6 +41,14 @@
 
 ### 变更
 
+- **超级模式语义重定义：「不打扰，除非会伤机器」**。超级模式此前只自动放行
+  `read`/`write` 档，`unknown`（认不出的命令）与 `system` 一样强制确认——导致
+  `head && grep && bunx tsc && echo` 这类链因个别动词不在分类表里就频繁弹窗。
+  现在超级模式自动放行一切确认项，**只有 `system` 档（磁盘/注册表/服务/关机/
+  全局配置/包卸载/`git reset --hard` 等整机级或不可逆操作）与 `destructive` 档
+  仍需确认**。硬拒绝层（原生删除、嵌套/内联执行、deny 规则、越出工作区的路径、
+  下载执行）不受模式影响，照旧直接拒绝；因此自动放行的命令仍被路径边界约束在
+  工作区内。桌面端超级模式警告文案同步更新。safe/normal 模式行为不变。
 - **版本号自动化**：版本改为 `1.0.N`（N = 自 `v1.0.0` 标签以来的提交数）。新增
   pre-commit 钩子 `scripts/git-hooks/pre-commit`，每次提交自动更新 `package.json`
   末位版本并随提交入库；用 `git config core.hooksPath scripts/git-hooks` 启用。

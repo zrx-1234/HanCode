@@ -3,12 +3,13 @@
  * checks. commandPolicy.ts / shellPolicy.ts layer path rules (and the native
  * delete-verb ban) on top of this. Extend the tables here, not there.
  *
- * Tier semantics (super mode auto-approves only `allow`/`test`/`write`):
+ * Tier semantics (super mode auto-approves everything except `system`/`destructive`):
  * - read    : provably read-only; safe to auto-run everywhere (still denied by deny_read).
  * - test    : runs the project test suite; auto-run (test code runs arbitrary code).
  * - write   : workspace-local mutation / build artifacts / global package *install*.
- * - system  : affects the whole machine or is irreversible — always confirm.
- * - unknown : unrecognised — always confirm (conservative).
+ * - system  : affects the whole machine or is irreversible — always confirm, even in super mode.
+ * - unknown : unrecognised — confirms in safe/normal; super mode auto-approves
+ *             (path boundaries and deny rules still refuse upstream).
  */
 
 export type CommandClass = "read" | "test" | "write" | "system" | "unknown";

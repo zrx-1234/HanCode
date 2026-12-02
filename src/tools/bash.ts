@@ -23,7 +23,7 @@ type SpawnedCommand = {
 export const bashTool: HanCodeTool = {
   definition: {
     name: "bash",
-    description: "Run a Bash command string in the fixed workspace. Safe read/test commands may run automatically; risky, unknown, or complex commands require confirmation.",
+    description: "Run a Bash command string in the fixed workspace. Safe read/test commands may run automatically; mutating, unknown, or complex commands require confirmation unless super mode is on (only machine-level or irreversible commands still ask then).",
     strict: true,
     input_schema: {
       type: "object",

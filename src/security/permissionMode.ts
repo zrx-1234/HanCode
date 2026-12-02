@@ -12,10 +12,12 @@ export type PermissionDecisionLike = {
  *
  * - safe  : even "allow" decisions become "confirm"
  * - normal: pass through unchanged
- * - super : auto-approve only workspace-scoped "write" confirmations (builds,
- *           installs, local file mutations). Commands classified as "system"
- *           (machine-wide/irreversible), "destructive", or "unknown" always
- *           require explicit user confirmation, even in super mode.
+ * - super : auto-approve everything except machine-level or irreversible
+ *           operations ("system" / "destructive"). Writes, unknown commands,
+ *           and complex shell syntax run without asking — the hard refusal
+ *           layer (deny rules, path boundaries, nested/inline execution) still
+ *           blocks outright. Super mode is "don't disturb unless it can break
+ *           the computer".
  */
 export function applyPermissionMode<T extends PermissionDecisionLike>(decision: T, mode: PermissionMode): T {
   if (decision.action === "refuse" || mode === "normal") return decision;
@@ -25,10 +27,10 @@ export function applyPermissionMode<T extends PermissionDecisionLike>(decision: 
   }
 
   if (mode === "super" && decision.action === "confirm") {
-    // Only provably read-only or workspace-scoped writes are auto-approved;
-    // anything system-level, destructive, or unrecognised stays behind
-    // confirmation.
-    if (decision.classification !== "write" && decision.classification !== "read") return decision;
+    // Only machine-level or irreversible classifications still ask; anything
+    // else (write/unknown/read) is auto-approved. Path safety stays enforced
+    // upstream as refusals, so auto-approved commands remain workspace-bound.
+    if (decision.classification === "system" || decision.classification === "destructive") return decision;
     return { ...decision, action: "allow", reason: `Super mode auto-approved: ${decision.reason}` };
   }
 

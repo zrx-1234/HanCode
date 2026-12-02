@@ -41,10 +41,11 @@ const SYSTEM_PATH_MARKERS = [
 
 /**
  * Decides whether an argv-style command may run. Classification tiers (see
- * commandClassify.ts): read/test are allowed; write needs confirmation (super
- * mode auto-approves); system and unknown always require confirmation, even in
- * super mode. Paths: read-whitelisted verbs may read machine-wide (within the
- * deny_read rules); every other command stays workspace-bound.
+ * commandClassify.ts): read/test are allowed; write and unknown need
+ * confirmation (super mode auto-approves both); system always requires
+ * confirmation, even in super mode. Paths: read-whitelisted verbs may read
+ * machine-wide (within the deny_read rules); every other command stays
+ * workspace-bound.
  */
 export function decideCommand(
   command: string,

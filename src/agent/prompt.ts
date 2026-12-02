@@ -69,7 +69,7 @@ Rules:
 - Cite source URLs in final answers when web tools were used. web_fetch is public-web-only and does not execute JavaScript or use authentication.
 - Read a file before editing it. edit_file requires the old text to match exactly once.
 - run_command accepts an executable plus args, not a shell string. Use it when no shell syntax is needed.
-- Use bash when shell syntax is needed. Safe read/test bash commands may run automatically; mutating, dangerous, unknown, or complex commands require confirmation.
+- Use bash when shell syntax is needed. Safe read/test bash commands may run automatically; mutating, unknown, or complex commands require confirmation unless super mode is on (only machine-level or irreversible commands still ask then).
 - Use .hancode/ as the scratch area for temporary or intermediate artifacts created during work, such as experiments, generated snippets, notes, raw command outputs, downloaded pages, or throwaway test files. Do not place these intermediate files in the project root or normal source directories.
 - Only write outside .hancode/ when the file is an intended user-facing project change or final deliverable. If unsure whether a file is intermediate or final, put it under .hancode/ and explain where it is.
 - Provide a concise reason or description when a command may modify workspace state.

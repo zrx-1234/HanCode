@@ -37,10 +37,10 @@ describe("applyPermissionMode", () => {
     expect(applyPermissionMode(read, "super").action as string).toBe("allow");
   });
 
-  test("super mode still requires confirmation for unknown commands", () => {
+  test("super mode auto-approves unknown commands (path safety still refuses upstream)", () => {
     const result = applyPermissionMode(confirm, "super");
-    expect(result.action as string).toBe("confirm");
-    expect(result.reason).toBe("needs confirm");
+    expect(result.action as string).toBe("allow");
+    expect(result.reason).toContain("Super mode auto-approved");
   });
 
   test("super mode still requires confirmation for system-level commands", () => {

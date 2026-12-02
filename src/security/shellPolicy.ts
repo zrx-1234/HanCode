@@ -28,9 +28,10 @@ const SAFE_ENV = new Set(["CI", "NO_COLOR", "FORCE_COLOR", "NODE_ENV", "BUN_CONF
 
 /**
  * Decides whether a bash command string may run. Mirrors commandPolicy's tier
- * semantics: read/test allow; write confirms (super auto-approves); system and
- * unknown always confirm. Read-whitelisted verbs may read machine-wide (within
- * deny_read); redirection targets and every other command stay workspace-bound.
+ * semantics: read/test allow; write and unknown confirm (super auto-approves
+ * both); system always confirms. Read-whitelisted verbs may read machine-wide
+ * (within deny_read); redirection targets and every other command stay
+ * workspace-bound.
  */
 export function decideShellCommand(commandText: string, workspaceRoot: string, trustedDirs: string[] = [], rules: GlobalRules = EMPTY_RULES): ShellDecision {
   const text = commandText.trim();
