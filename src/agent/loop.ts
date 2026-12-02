@@ -419,6 +419,35 @@ export async function runAgent(options: RunAgentOptions): Promise<void> {
         return;
       }
 
+      // 2g2. When the output hit max_tokens mid-response, every tool_use block
+      // in that message is suspect: its streamed input JSON was likely cut
+      // short (the classic "JSON Parse error: Unterminated string"), or worse,
+      // parsed "successfully" into a truncated object that silently misses
+      // fields. Do not execute any of them; report recoverable errors so the
+      // model can split the oversized work and retry.
+      if (message.stop_reason === "max_tokens") {
+        const truncatedUses = message.content.filter((block): block is ToolUseBlock => block.type === "tool_use");
+        if (truncatedUses.length > 0) {
+          const truncatedResults: ToolResultBlockParam[] = [];
+          for (const toolUse of truncatedUses) {
+            const content = "Tool call was cut off by the max_tokens output limit before its input completed. Do not repeat the same oversized call; split the work into smaller steps (e.g. several write_file/edit calls with shorter content) and regenerate.";
+            // The lazy `input` getter may throw or hold partial JSON; replace it
+            // with a plain value so the conversation stays serializable.
+            Object.defineProperty(toolUse, "input", { value: {}, enumerable: true, writable: true, configurable: true });
+            await emit(options, { type: "tool.started", taskId, toolUseId: toolUse.id, name: toolUse.name, input: {} });
+            await emit(options, { type: "tool.finished", taskId, toolUseId: toolUse.id, name: toolUse.name, isError: true, contentPreview: content });
+            truncatedResults.push({
+              type: "tool_result",
+              tool_use_id: toolUse.id,
+              content,
+              is_error: true,
+            });
+          }
+          messages.push({ role: "user", content: truncatedResults });
+          continue;
+        }
+      }
+
       // 2h. Extract every tool_use block from the model's response.
       const toolUses = message.content.filter((block): block is ToolUseBlock => block.type === "tool_use");
 

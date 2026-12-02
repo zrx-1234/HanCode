@@ -135,6 +135,12 @@
   `tool_use.input` 时抛出 `JSON Parse error`，此前会直接终止整个任务。
   现在改为对该工具调用返回可恢复的 `is_error` 结果并中和坏块，模型可在
   下一轮重新生成调用；会话历史保持可序列化、tool_use/tool_result 配对完整。
+- **max_tokens 截断的工具调用不再执行**：模型输出撞到 `max_tokens`（64 000）
+  上限时，消息里的 `tool_use` 参数 JSON 多半被拦腰截断——轻则抛
+  `JSON Parse error: Unterminated string`，重则解析"成功"但悄悄缺字段。
+  现在检测 `stop_reason === "max_tokens"` 时不执行该消息中的任何工具调用，
+  返回可恢复的 `is_error` 结果并提示模型拆小步骤（如多次 `write_file`/
+  `edit`、更短内容）后重试；截断块同样被中和，历史保持可序列化。
 
 ### 新增
 

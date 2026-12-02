@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, mock } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ContentBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
@@ -11,6 +11,7 @@ type MockStreamConfig = {
   thinking?: string;
   toolUses?: Array<{ id: string; name: string; input?: unknown; badInput?: string }>;
   usage?: { input_tokens: number; output_tokens: number };
+  stopReason?: string;
 };
 
 // Minimal valid 1x1 PNG used by multimodal tests.
@@ -68,7 +69,7 @@ function createMockStream(config: MockStreamConfig) {
           }),
         ],
         model: "claude-test",
-        stop_reason: (config.toolUses ?? []).length ? "tool_use" : "end_turn",
+        stop_reason: config.stopReason ?? ((config.toolUses ?? []).length ? "tool_use" : "end_turn"),
         stop_sequence: null,
         usage: {
           input_tokens: config.usage?.input_tokens ?? 10,
@@ -488,6 +489,62 @@ describe("agent loop end-to-end", () => {
     const assistant = session.messages.find((m: any) => m.role === "assistant")!;
     const badBlock = assistant.content.find((b: any) => b.type === "tool_use" && b.id === "tool_bad")!;
     expect(badBlock.input).toEqual({});
+
+    // tool_use / tool_result pairing stays intact for the API.
+    const toolUseIds = session.messages
+      .filter((m: any) => m.role === "assistant")
+      .flatMap((m: any) => m.content.filter((b: any) => b.type === "tool_use").map((b: any) => b.id));
+    const toolResultIds = session.messages
+      .filter((m: any) => m.role === "user" && Array.isArray(m.content))
+      .flatMap((m: any) => m.content.filter((b: any) => b.type === "tool_result").map((b: any) => b.tool_use_id));
+    expect(toolResultIds.sort()).toEqual(toolUseIds.sort());
+  });
+
+  test("max_tokens-truncated tool calls are refused and recoverable", async () => {
+    // The model hits max_tokens mid-tool-call: one block's lazy input throws
+    // ("Unterminated string"), the other parses into a silently truncated
+    // object. Neither may execute; the model retries smaller on the next turn.
+    mockStreamConfigs = [
+      {
+        stopReason: "max_tokens",
+        toolUses: [
+          { id: "tool_trunc", name: "write_file", badInput: "JSON Parse error: Unterminated string" },
+          { id: "tool_partial", name: "write_file", input: { path: "b.txt", content: "half-wr" } },
+        ],
+      },
+      { toolUses: [{ id: "tool_retry", name: "write_file", input: { path: "a.txt", content: "hello" } }] },
+      { text: "Retried in smaller pieces." },
+    ];
+
+    const workspaceRoot = await mkdtemp(join(tmpdir(), "hancode-loop-"));
+    const session = { messages: [] as any[], readState: new Map(), usage: { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } };
+    const opts = await createOptions({ workspaceRoot, session, prompt: "write a.txt" });
+    await runAgent(opts);
+
+    const events = getEvents(opts);
+    expect(events.some((e) => e.type === "run.error")).toBe(false);
+    expect(events.some((e) => e.type === "run.completed")).toBe(true);
+
+    // Both truncated calls are reported as failed tools with the truncation hint.
+    for (const id of ["tool_trunc", "tool_partial"]) {
+      const failed = events.find((e) => e.type === "tool.finished" && (e as any).toolUseId === id && (e as any).isError);
+      expect(failed).toBeTruthy();
+      expect(String((failed as any).contentPreview)).toContain("max_tokens");
+    }
+
+    // Neither truncated call executed: b.txt was never written.
+    await expect(access(join(workspaceRoot, "b.txt"))).rejects.toThrow();
+
+    // The retry ran normally.
+    const retried = events.find((e) => e.type === "tool.finished" && (e as any).toolUseId === "tool_retry" && !(e as any).isError);
+    expect(retried).toBeTruthy();
+    expect(await readFile(join(workspaceRoot, "a.txt"), "utf8")).toBe("hello");
+
+    // History stays serializable: the broken lazy input getter was neutralized.
+    expect(() => JSON.stringify(session.messages)).not.toThrow();
+    const assistant = session.messages.find((m: any) => m.role === "assistant")!;
+    const truncBlock = assistant.content.find((b: any) => b.type === "tool_use" && b.id === "tool_trunc")!;
+    expect(truncBlock.input).toEqual({});
 
     // tool_use / tool_result pairing stays intact for the API.
     const toolUseIds = session.messages
